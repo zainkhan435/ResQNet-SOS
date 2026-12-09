@@ -89,7 +89,6 @@ Resources:
         AllowHeaders: "'Content-Type,x-api-key,Authorization'"
         AllowOrigin: !Sub "'${AllowedOrigin}'"
       Auth:
-        ApiKeyRequired: true
         UsagePlan:
           CreateUsagePlan: PER_API
           Description: Usage plan for ResQNet Android sync and Operations Dashboard
@@ -126,32 +125,38 @@ Resources:
             RestApiId: !Ref ResQNetApi
             Path: /health
             Method: get
-            Auth:
-              ApiKeyRequired: false
         SosPost:
           Type: Api
           Properties:
             RestApiId: !Ref ResQNetApi
             Path: /sos
             Method: post
+            Auth:
+              ApiKeyRequired: true
         SosListGet:
           Type: Api
           Properties:
             RestApiId: !Ref ResQNetApi
             Path: /sos
             Method: get
+            Auth:
+              ApiKeyRequired: true
         SosDetailGet:
           Type: Api
           Properties:
             RestApiId: !Ref ResQNetApi
             Path: /sos/{id}
             Method: get
+            Auth:
+              ApiKeyRequired: true
         StatsGet:
           Type: Api
           Properties:
             RestApiId: !Ref ResQNetApi
             Path: /stats
             Method: get
+            Auth:
+              ApiKeyRequired: true
 
   LambdaErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
