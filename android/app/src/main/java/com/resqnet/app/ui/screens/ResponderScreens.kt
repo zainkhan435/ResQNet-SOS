@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DoneAll
@@ -48,11 +49,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.resqnet.app.data.local.SosEntity
+import com.resqnet.app.data.local.UserSettings
 import com.resqnet.app.data.network.MeshTransportState
 import com.resqnet.app.domain.model.AckStatus
+import com.resqnet.app.domain.model.CloudSyncStatus
 import com.resqnet.app.domain.model.EmergencyCategory
 import com.resqnet.app.domain.model.LocalDeliveryStatus
-import com.resqnet.app.ui.components.ConnectionStatusBanner
+import com.resqnet.app.ui.components.DualConnectivityCard
 import com.resqnet.app.ui.components.EmptyPlaceholder
 import com.resqnet.app.ui.components.ResQNetTopBar
 import com.resqnet.app.ui.components.SectionTitle
@@ -76,13 +79,13 @@ import com.resqnet.app.ui.theme.WarningAmber
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ResponderDashboardScreen(
-    displayName: String,
+    settings: UserSettings,
     transport: MeshTransportState,
     isOnline: Boolean,
     reports: List<SosEntity>,
     onOpenNearby: () -> Unit,
     onOpenHistory: () -> Unit,
-    onOpenNetworkStatus: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
     onOpenCloudSync: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDetails: (String) -> Unit
@@ -92,6 +95,9 @@ fun ResponderDashboardScreen(
     val activeUnacked = reports.count { it.ackStatus == AckStatus.NONE }
     val ackedCount = reports.count { it.ackStatus == AckStatus.RESPONDER_ACK }
     val resolvedCount = reports.count { it.ackStatus == AckStatus.RESOLVED }
+    val pendingCloud = reports.count {
+        it.cloudStatus == CloudSyncStatus.PENDING || it.cloudStatus == CloudSyncStatus.FAILED
+    }
     val filtered = reports.filter { categoryFilter == null || it.category == categoryFilter }
 
     Scaffold(
@@ -99,8 +105,11 @@ fun ResponderDashboardScreen(
         topBar = {
             ResQNetTopBar(
                 title = "Responder Console",
-                subtitle = displayName,
+                subtitle = "${settings.displayName} (${settings.deviceId})",
                 actions = {
+                    IconButton(onClick = onOpenDiagnostics) {
+                        Icon(Icons.Default.BugReport, contentDescription = "Diagnostics", tint = ResponderSky)
+                    }
                     IconButton(onClick = onOpenCloudSync) {
                         Icon(Icons.Default.CloudSync, contentDescription = "Cloud Sync", tint = ResponderSky)
                     }
@@ -119,10 +128,12 @@ fun ResponderDashboardScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                ConnectionStatusBanner(
+                DualConnectivityCard(
                     transport = transport,
-                    isOnline = isOnline,
-                    onClick = onOpenNetworkStatus
+                    isInternetAvailable = isOnline,
+                    pendingCloudCount = pendingCloud,
+                    onOpenDiagnostics = onOpenDiagnostics,
+                    onOpenCloudSync = onOpenCloudSync
                 )
             }
 
@@ -143,7 +154,7 @@ fun ResponderDashboardScreen(
                     ) {
                         Icon(Icons.Default.WifiFind, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("Discover Peers")
+                        Text("Nearby (${transport.discoveredPeers.size})")
                     }
                     OutlinedButton(
                         onClick = onOpenHistory,
@@ -153,7 +164,7 @@ fun ResponderDashboardScreen(
                     ) {
                         Icon(Icons.Default.History, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("All History")
+                        Text("History (${reports.size})")
                     }
                 }
             }
@@ -165,11 +176,11 @@ fun ResponderDashboardScreen(
                         onClick = { categoryFilter = null },
                         label = { Text("ALL (${reports.size})") }
                     )
-                    EmergencyCategory.entries.forEach { cat ->
+                    EmergencyCategory.primaryFormCategories().forEach { cat ->
                         FilterChip(
                             selected = categoryFilter == cat,
                             onClick = { categoryFilter = if (categoryFilter == cat) null else cat },
-                            label = { Text(cat.name) }
+                            label = { Text(cat.label) }
                         )
                     }
                 }
@@ -181,7 +192,7 @@ fun ResponderDashboardScreen(
                 item {
                     EmptyPlaceholder(
                         title = "No SOS Alerts Received Yet",
-                        subtitle = "Discover and connect to Citizen devices via Wi-Fi Direct to receive offline SOS alerts."
+                        subtitle = "Discover and connect to Citizen devices via Nearby Devices to receive offline SOS alerts."
                     )
                 }
             } else {
@@ -193,6 +204,7 @@ fun ResponderDashboardScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EmergencyDetailsScreen(
     report: SosEntity?,
@@ -236,18 +248,26 @@ fun EmergencyDetailsScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SeverityBadge(report.priority)
-                        StatusPill(report.category.name, ResponderSky)
+                        StatusPill(report.category.label, ResponderSky)
                     }
                     Text(report.description, style = MaterialTheme.typography.titleLarge, color = TextPrimary)
                     InfoRow("Sender", report.senderName ?: report.originDeviceId)
                     InfoRow("Affected People", "${report.peopleCount}")
                     InfoRow("Injured People", "${report.injuredCount}")
                     InfoRow("Created", formatTimestamp(report.createdAtMs))
-                    InfoRow("Remaining TTL", "${report.ttl}")
+                    InfoRow("Remaining Hop TTL", "${report.ttl}")
+                    if (report.hopCount > 0 || report.forwardedToCount > 0) {
+                        InfoRow(
+                            "Relay Trace",
+                            "Hops: ${report.hopCount}" +
+                                (report.forwardedFrom?.let { " • From: $it" } ?: "") +
+                                " • Relayed: ${report.forwardedToCount}"
+                        )
+                    }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatusPill(report.localStatus.displayLabel, colorForLocalStatus(report.localStatus))
-                        StatusPill(report.cloudStatus.displayLabel, colorForCloudStatus(report.cloudStatus))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StatusPill("P2P: ${report.localStatus.displayLabel}", colorForLocalStatus(report.localStatus))
+                        StatusPill("AWS: ${report.cloudStatus.displayLabel}", colorForCloudStatus(report.cloudStatus))
                     }
                 }
             }
@@ -295,7 +315,7 @@ fun EmergencyDetailsScreen(
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Responder Acknowledgement", style = MaterialTheme.typography.titleMedium, color = ConnectedGreen)
+                        Text("Responder Resolution", style = MaterialTheme.typography.titleMedium, color = ConnectedGreen)
                         InfoRow("Status", report.ackStatus.name)
                         InfoRow("Responder", report.ackBy ?: "Responder")
                         report.ackAtMs?.let { InfoRow("Updated", formatTimestamp(it)) }
@@ -360,6 +380,7 @@ fun MessageHistoryScreen(
     val filtered = reports.filter {
         searchQuery.isBlank() ||
             it.description.contains(searchQuery, ignoreCase = true) ||
+            it.category.label.contains(searchQuery, ignoreCase = true) ||
             it.category.name.contains(searchQuery, ignoreCase = true) ||
             (it.senderName?.contains(searchQuery, ignoreCase = true) == true)
     }
@@ -369,7 +390,7 @@ fun MessageHistoryScreen(
         topBar = {
             ResQNetTopBar(
                 title = "Message History",
-                subtitle = "${reports.size} persisted SOS record(s)",
+                subtitle = "${reports.size} persisted SOS record(s) in Room",
                 onBack = onBack
             )
         }
@@ -385,7 +406,7 @@ fun MessageHistoryScreen(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("Search category, sender, or description") },
+                label = { Text("Search category, sender, or message") },
                 singleLine = true
             )
 
@@ -397,7 +418,7 @@ fun MessageHistoryScreen(
                     item {
                         EmptyPlaceholder(
                             title = "No Matching History",
-                            subtitle = "All created and received offline SOS messages persist here safely."
+                            subtitle = "All created and received offline SOS messages persist here across app restarts."
                         )
                     }
                 } else {

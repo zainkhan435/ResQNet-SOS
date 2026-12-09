@@ -115,11 +115,14 @@ class ProtocolCodecTest {
     @Test
     fun `severity calculation and monotonic status progression work deterministically`() {
         assertEquals(5, SeverityCalculator.calculate(EmergencyCategory.TRAPPED, 2, 1))
+        assertEquals(5, SeverityCalculator.calculate(EmergencyCategory.ACCIDENT, 1, 1))
         assertEquals(2, SeverityCalculator.calculate(EmergencyCategory.SUPPLIES, 1, 0))
         assertEquals(4, SeverityCalculator.calculate(EmergencyCategory.SUPPLIES, 6, 1))
 
-        assertTrue(LocalDeliveryStatus.QUEUED.canAdvanceTo(LocalDeliveryStatus.SENT))
-        assertTrue(LocalDeliveryStatus.SENT.canAdvanceTo(LocalDeliveryStatus.ACKNOWLEDGED))
+        assertTrue(LocalDeliveryStatus.CREATED.canAdvanceTo(LocalDeliveryStatus.QUEUED))
+        assertTrue(LocalDeliveryStatus.QUEUED.canAdvanceTo(LocalDeliveryStatus.SENDING))
+        assertTrue(LocalDeliveryStatus.SENDING.canAdvanceTo(LocalDeliveryStatus.DELIVERED_TO_PEER))
+        assertTrue(LocalDeliveryStatus.DELIVERED_TO_PEER.canAdvanceTo(LocalDeliveryStatus.ACKNOWLEDGED))
         assertTrue(!LocalDeliveryStatus.RESOLVED.canAdvanceTo(LocalDeliveryStatus.ACKNOWLEDGED))
     }
 }

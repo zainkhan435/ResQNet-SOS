@@ -4,6 +4,7 @@ export const ALLOWED_CATEGORIES = Object.freeze([
   'MEDICAL',
   'TRAPPED',
   'FIRE',
+  'ACCIDENT',
   'SECURITY',
   'SUPPLIES',
   'OTHER',
@@ -15,9 +16,10 @@ export const ALLOWED_ACK_STATUSES = Object.freeze([
 ]);
 
 const CATEGORY_BASE_PRIORITY = Object.freeze({
-  TRAPPED: 4,
+  TRAPPED: 5,
   MEDICAL: 4,
-  FIRE: 3,
+  FIRE: 4,
+  ACCIDENT: 4,
   SECURITY: 3,
   SUPPLIES: 2,
   OTHER: 2,

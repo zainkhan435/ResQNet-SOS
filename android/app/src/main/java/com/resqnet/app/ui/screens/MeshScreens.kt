@@ -1,5 +1,6 @@
 package com.resqnet.app.ui.screens
 
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,31 +20,36 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.resqnet.app.data.local.PeerEventEntity
 import com.resqnet.app.data.network.DiscoveredPeer
+import com.resqnet.app.data.network.DiscoveryStatus
 import com.resqnet.app.data.network.MeshTransportState
 import com.resqnet.app.data.network.WifiDirectManager
 import com.resqnet.app.ui.components.EmptyPlaceholder
@@ -64,20 +71,27 @@ import com.resqnet.app.ui.theme.WarningAmber
 @Composable
 fun NearbyDevicesScreen(
     transport: MeshTransportState,
+    onRefreshEnvironment: () -> Unit,
     onDiscoverPeers: () -> Unit,
+    onRefreshPeers: () -> Unit,
     onStopDiscovery: () -> Unit,
     onConnectPeer: (String) -> Unit,
+    onDisconnectP2p: () -> Unit,
     onOpenConnectionDetails: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    var missingPerms by remember { mutableStateOf(WifiDirectManager.missingPermissions(context)) }
+
+    LaunchedEffect(Unit) {
+        onRefreshEnvironment()
+    }
 
     val permLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        missingPerms = WifiDirectManager.missingPermissions(context)
-        if (missingPerms.isEmpty()) {
+        onRefreshEnvironment()
+        if (WifiDirectManager.missingP2pPermissions(context).isEmpty()) {
             onDiscoverPeers()
         }
     }
@@ -88,7 +102,12 @@ fun NearbyDevicesScreen(
             ResQNetTopBar(
                 title = "Nearby Devices",
                 subtitle = "Wi-Fi Direct (No Router / No Internet)",
-                onBack = onBack
+                onBack = onBack,
+                actions = {
+                    IconButton(onClick = onOpenDiagnostics) {
+                        Icon(Icons.Default.BugReport, contentDescription = "Diagnostics", tint = ResponderSky)
+                    }
+                }
             )
         }
     ) { padding ->
@@ -99,44 +118,123 @@ fun NearbyDevicesScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (missingPerms.isNotEmpty()) {
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = NavySurface),
-                        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.5f)),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 1. Hardware & Permission Prerequisites Card
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = NavySurface),
+                    border = BorderStroke(
+                        1.dp,
+                        if (transport.isWifiAdapterEnabled && transport.hasP2pPermissions) NavyBorder else WarningAmber.copy(alpha = 0.6f)
+                    ),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Security, contentDescription = null, tint = WarningAmber)
+                                Icon(
+                                    imageVector = if (transport.isWifiAdapterEnabled) Icons.Default.Wifi else Icons.Default.WifiOff,
+                                    contentDescription = null,
+                                    tint = if (transport.isWifiAdapterEnabled) ConnectedGreen else SosRed
+                                )
                                 Spacer(Modifier.width(8.dp))
-                                Text("Permissions Required", style = MaterialTheme.typography.titleMedium)
+                                Text("Wi-Fi Radio", style = MaterialTheme.typography.titleMedium)
                             }
+                            StatusPill(
+                                text = if (transport.isWifiAdapterEnabled) "ON" else "OFF",
+                                color = if (transport.isWifiAdapterEnabled) ConnectedGreen else SosRed
+                            )
+                        }
+
+                        if (!transport.isWifiAdapterEnabled) {
                             Text(
-                                "Android requires Nearby Wi-Fi Devices and Location permission (plus System Location ON) to discover peers offline.",
+                                text = "Wi-Fi must be switched ON for Wi-Fi Direct. Android does not allow apps to toggle Wi-Fi silently.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = TextSecondary
                             )
                             Button(
-                                onClick = { permLauncher.launch(missingPerms.toTypedArray()) }
+                                onClick = { openWifiSettingsPanel(context) },
+                                colors = ButtonDefaults.buttonColors(containerColor = WarningAmber, contentColor = NavyBackground)
                             ) {
-                                Text("Grant Wi-Fi Direct Permissions")
+                                Text("Open Android Wi-Fi Panel")
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Security, contentDescription = null, tint = ResponderSky)
+                                Spacer(Modifier.width(8.dp))
+                                Text("P2P Permissions", style = MaterialTheme.typography.titleMedium)
+                            }
+                            StatusPill(
+                                text = if (transport.hasP2pPermissions) "GRANTED" else "REQUIRED",
+                                color = if (transport.hasP2pPermissions) ConnectedGreen else WarningAmber
+                            )
+                        }
+
+                        if (!transport.hasP2pPermissions) {
+                            Button(
+                                onClick = {
+                                    val toRequest = WifiDirectManager.missingRecommendedPermissions(context)
+                                    permLauncher.launch(toRequest.toTypedArray())
+                                }
+                            ) {
+                                Text("Grant Nearby Wi-Fi Permissions")
+                            }
+                        }
+
+                        if (!transport.isLocationServiceEnabled && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Location Services Required (Android < 13)", color = WarningAmber, modifier = Modifier.weight(1f))
+                                OutlinedButton(onClick = { openLocationSettings(context) }) {
+                                    Icon(Icons.Default.LocationOn, contentDescription = null)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Enable")
+                                }
+                            }
+                        } else if (!transport.isLocationServiceEnabled) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "System Location is OFF (some devices need Location ON for P2P)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(onClick = { openLocationSettings(context) }) {
+                                    Text("Location")
+                                }
                             }
                         }
                     }
                 }
             }
 
+            // 2. Discovery / Refresh / Disconnect Controls
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
                         onClick = {
-                            missingPerms = WifiDirectManager.missingPermissions(context)
-                            if (missingPerms.isNotEmpty()) {
-                                permLauncher.launch(missingPerms.toTypedArray())
+                            onRefreshEnvironment()
+                            if (WifiDirectManager.missingP2pPermissions(context).isNotEmpty()) {
+                                permLauncher.launch(WifiDirectManager.missingRecommendedPermissions(context).toTypedArray())
                             } else if (transport.isDiscovering) {
                                 onStopDiscovery()
                             } else {
@@ -147,31 +245,121 @@ fun NearbyDevicesScreen(
                             .weight(1f)
                             .height(50.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (transport.isDiscovering) WarningAmber else ResponderSky
+                            containerColor = if (transport.isDiscovering) WarningAmber else ResponderSky,
+                            contentColor = NavyBackground
                         ),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(Icons.Default.Search, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
+                        if (transport.discoveryStatus == DiscoveryStatus.SCANNING) {
+                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp), color = NavyBackground)
+                        } else {
+                            Icon(Icons.Default.Search, contentDescription = null)
+                        }
+                        Spacer(Modifier.width(6.dp))
                         Text(if (transport.isDiscovering) "Stop Scan" else "Discover Peers")
                     }
 
                     OutlinedButton(
-                        onClick = onOpenConnectionDetails,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp),
+                        onClick = {
+                            onRefreshEnvironment()
+                            if (WifiDirectManager.missingP2pPermissions(context).isNotEmpty()) {
+                                permLauncher.launch(WifiDirectManager.missingRecommendedPermissions(context).toTypedArray())
+                            } else {
+                                onRefreshPeers()
+                            }
+                        },
+                        modifier = Modifier.height(50.dp),
                         border = BorderStroke(1.dp, NavyBorder),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text("P2P Session")
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                        Spacer(Modifier.width(4.dp))
+                        Text("Refresh")
                     }
                 }
             }
 
-            if (transport.lastError != null) {
+            // 3. Current Group / TCP Connection Banner
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = NavySurface),
+                    border = BorderStroke(1.dp, if (transport.isTcpReady) ConnectedGreen else NavyBorder),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = when {
+                                    transport.isTcpReady -> "TCP Connected (${transport.tcpConnectedPeers.size} peer)"
+                                    transport.isGroupFormed -> "P2P Group Active (${transport.role.name})"
+                                    else -> "Not Connected to a Peer"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (transport.isTcpReady) ConnectedGreen else TextPrimary
+                            )
+                            Text(
+                                text = transport.lastTransportEvent,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (transport.isGroupFormed) {
+                                OutlinedButton(
+                                    onClick = onDisconnectP2p,
+                                    border = BorderStroke(1.dp, SosRed.copy(alpha = 0.6f))
+                                ) {
+                                    Text("Disconnect", color = SosRed)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onOpenConnectionDetails,
+                                border = BorderStroke(1.dp, NavyBorder)
+                            ) {
+                                Text("Session")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Error Banner with Retry Action
+            if (!transport.lastError.isNullOrBlank()) {
                 item {
-                    StatusPill(text = transport.lastError, color = SosRed)
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = SosRed.copy(alpha = 0.14f)),
+                        border = BorderStroke(1.dp, SosRed.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = SosRed)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Wi-Fi Direct Error", style = MaterialTheme.typography.titleMedium, color = SosRed)
+                            }
+                            Text(transport.lastError, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = onRefreshPeers,
+                                    colors = ButtonDefaults.buttonColors(containerColor = SosRed)
+                                ) {
+                                    Text("Retry Discovery")
+                                }
+                                OutlinedButton(
+                                    onClick = { openLocationSettings(context) },
+                                    border = BorderStroke(1.dp, NavyBorder)
+                                ) {
+                                    Text("Location Settings")
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -182,13 +370,17 @@ fun NearbyDevicesScreen(
             if (transport.discoveredPeers.isEmpty()) {
                 item {
                     EmptyPlaceholder(
-                        title = "No Nearby Devices Listed",
-                        subtitle = "Make sure the other phone also opened ResQNet -> Nearby Devices and tapped Discover Peers with Wi-Fi and Location ON."
+                        title = if (transport.isDiscovering) "Scanning for Nearby Phones..." else "No Nearby Devices Found",
+                        subtitle = "Ensure BOTH phones have Wi-Fi ON, opened ResQNet -> Nearby Devices, and tapped Discover Peers."
                     )
                 }
             } else {
                 items(transport.discoveredPeers, key = { it.deviceAddress }) { peer ->
-                    PeerCard(peer = peer, onConnect = { onConnectPeer(peer.deviceAddress) })
+                    PeerCard(
+                        peer = peer,
+                        onConnect = { onConnectPeer(peer.deviceAddress) },
+                        onDisconnect = onDisconnectP2p
+                    )
                 }
             }
         }
@@ -196,11 +388,16 @@ fun NearbyDevicesScreen(
 }
 
 @Composable
-private fun PeerCard(peer: DiscoveredPeer, onConnect: () -> Unit) {
+private fun PeerCard(
+    peer: DiscoveredPeer,
+    onConnect: () -> Unit,
+    onDisconnect: () -> Unit
+) {
+    val isConnected = peer.statusLabel == "Connected"
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = NavySurface),
-        border = BorderStroke(1.dp, NavyBorder),
+        border = BorderStroke(1.dp, if (isConnected) ConnectedGreen else NavyBorder),
         shape = RoundedCornerShape(14.dp)
     ) {
         Row(
@@ -216,17 +413,27 @@ private fun PeerCard(peer: DiscoveredPeer, onConnect: () -> Unit) {
                 Spacer(Modifier.height(6.dp))
                 StatusPill(
                     text = peer.statusLabel,
-                    color = if (peer.statusLabel == "Connected") ConnectedGreen else ResponderSky
+                    color = if (isConnected) ConnectedGreen else ResponderSky
                 )
             }
             Spacer(Modifier.width(8.dp))
-            Button(
-                onClick = onConnect,
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Icon(Icons.Default.Link, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Connect")
+            if (isConnected) {
+                OutlinedButton(
+                    onClick = onDisconnect,
+                    border = BorderStroke(1.dp, SosRed.copy(alpha = 0.6f)),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Disconnect", color = SosRed)
+                }
+            } else {
+                Button(
+                    onClick = onConnect,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.Link, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Connect")
+                }
             }
         }
     }
@@ -238,6 +445,7 @@ fun WifiDirectConnectionScreen(
     onRefresh: () -> Unit,
     onDisconnect: () -> Unit,
     onOpenNearby: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
     onBack: () -> Unit
 ) {
     Scaffold(
@@ -246,7 +454,12 @@ fun WifiDirectConnectionScreen(
             ResQNetTopBar(
                 title = "Wi-Fi Direct & TCP Link",
                 subtitle = "Port 8888 NDJSON Channel",
-                onBack = onBack
+                onBack = onBack,
+                actions = {
+                    IconButton(onClick = onOpenDiagnostics) {
+                        Icon(Icons.Default.BugReport, contentDescription = "Diagnostics", tint = ResponderSky)
+                    }
+                }
             )
         }
     ) { padding ->
@@ -265,7 +478,8 @@ fun WifiDirectConnectionScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Session Topology", style = MaterialTheme.typography.titleLarge)
-                    InfoRow("Wi-Fi Direct Enabled", if (transport.isWifiP2pEnabled) "YES" else "NO")
+                    InfoRow("Wi-Fi Adapter", if (transport.isWifiAdapterEnabled) "ON" else "OFF")
+                    InfoRow("Wi-Fi Direct Ready", if (transport.isWifiP2pEnabled) "YES" else "NO")
                     InfoRow("Group Formed", if (transport.isGroupFormed) "YES" else "NO")
                     InfoRow("P2P Role", transport.role.name)
                     InfoRow("Group Owner IP", transport.groupOwnerIp ?: "Not assigned")
@@ -340,6 +554,7 @@ fun NetworkStatusScreen(
     events: List<PeerEventEntity>,
     onOpenNearby: () -> Unit,
     onOpenConnection: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
     onBack: () -> Unit
 ) {
     Scaffold(
@@ -348,7 +563,12 @@ fun NetworkStatusScreen(
             ResQNetTopBar(
                 title = "Network & Radio Status",
                 subtitle = "Offline P2P + Internet Telemetry",
-                onBack = onBack
+                onBack = onBack,
+                actions = {
+                    IconButton(onClick = onOpenDiagnostics) {
+                        Icon(Icons.Default.BugReport, contentDescription = "Diagnostics", tint = ResponderSky)
+                    }
+                }
             )
         }
     ) { padding ->
@@ -361,24 +581,9 @@ fun NetworkStatusScreen(
         ) {
             item {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatTile(
-                        label = "Packets Sent",
-                        value = transport.packetsSent.toString(),
-                        accent = ResponderSky,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatTile(
-                        label = "Received",
-                        value = transport.packetsReceived.toString(),
-                        accent = ConnectedGreen,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatTile(
-                        label = "Forwarded",
-                        value = transport.packetsForwarded.toString(),
-                        accent = WarningAmber,
-                        modifier = Modifier.weight(1f)
-                    )
+                    StatTile("Packets Sent", transport.packetsSent.toString(), ResponderSky, Modifier.weight(1f))
+                    StatTile("Received", transport.packetsReceived.toString(), ConnectedGreen, Modifier.weight(1f))
+                    StatTile("Forwarded", transport.packetsForwarded.toString(), WarningAmber, Modifier.weight(1f))
                 }
             }
 
@@ -390,22 +595,23 @@ fun NetworkStatusScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         InfoRow("This Device", transport.thisDeviceName.ifBlank { "Android Device" })
-                        InfoRow("Wi-Fi Direct", if (transport.isWifiP2pEnabled) "Ready" else "Disabled")
+                        InfoRow("Wi-Fi Adapter", if (transport.isWifiAdapterEnabled) "ON" else "OFF")
                         InfoRow("P2P Peers Found", "${transport.discoveredPeers.size}")
                         InfoRow("TCP Sockets", "${transport.tcpConnectedPeers.size}")
-                        InfoRow("Internet Backhaul", if (isOnline) "Online (Cloud Ready)" else "Offline")
+                        InfoRow("Internet Backhaul", if (isOnline) "Reachable (AWS Ready)" else "Offline")
                     }
                 }
             }
 
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(onClick = onOpenNearby, modifier = Modifier.weight(1f)) { Text("Discover Peers") }
-                    OutlinedButton(
-                        onClick = onOpenConnection,
-                        modifier = Modifier.weight(1f),
-                        border = BorderStroke(1.dp, NavyBorder)
-                    ) { Text("TCP Session") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(onClick = onOpenNearby, modifier = Modifier.weight(1f)) { Text("Nearby") }
+                    OutlinedButton(onClick = onOpenConnection, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, NavyBorder)) {
+                        Text("TCP Link")
+                    }
+                    OutlinedButton(onClick = onOpenDiagnostics, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, NavyBorder)) {
+                        Text("Diagnostics")
+                    }
                 }
             }
 

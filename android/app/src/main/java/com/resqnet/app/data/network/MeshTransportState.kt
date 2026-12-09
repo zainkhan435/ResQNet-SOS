@@ -8,6 +8,13 @@ enum class P2pConnectionRole {
     GROUP_CLIENT
 }
 
+enum class DiscoveryStatus {
+    IDLE,
+    SCANNING,
+    ACTIVE,
+    FAILED
+}
+
 data class DiscoveredPeer(
     val deviceName: String,
     val deviceAddress: String,
@@ -34,8 +41,16 @@ data class ConnectedTcpPeer(
 )
 
 data class MeshTransportState(
+    val isWifiAdapterEnabled: Boolean = false,
     val isWifiP2pEnabled: Boolean = false,
+    val isLocationServiceEnabled: Boolean = false,
+    val isP2pHardwareSupported: Boolean = true,
+    val isP2pChannelInitialized: Boolean = false,
+    val hasP2pPermissions: Boolean = false,
+    val hasLocationPermission: Boolean = false,
+    val hasNotificationPermission: Boolean = false,
     val isDiscovering: Boolean = false,
+    val discoveryStatus: DiscoveryStatus = DiscoveryStatus.IDLE,
     val isGroupFormed: Boolean = false,
     val role: P2pConnectionRole = P2pConnectionRole.NONE,
     val groupOwnerIp: String? = null,
@@ -47,8 +62,11 @@ data class MeshTransportState(
     val packetsSent: Long = 0,
     val packetsReceived: Long = 0,
     val packetsForwarded: Long = 0,
-    val lastTransportEvent: String = "Idle",
-    val lastError: String? = null
+    val lastTransportEvent: String = "Standby",
+    val lastError: String? = null,
+    val lastFailureCode: Int? = null,
+    val foregroundServiceRunning: Boolean = false,
+    val diagnosticLogs: List<String> = emptyList()
 ) {
     val isTcpReady: Boolean
         get() = tcpConnectedPeers.isNotEmpty()

@@ -26,8 +26,11 @@ class Converters {
     fun fromLocalStatus(value: LocalDeliveryStatus): String = value.name
 
     @TypeConverter
-    fun toLocalStatus(value: String): LocalDeliveryStatus =
-        LocalDeliveryStatus.entries.firstOrNull { it.name == value } ?: LocalDeliveryStatus.QUEUED
+    fun toLocalStatus(value: String): LocalDeliveryStatus = when (value) {
+        "SENT" -> LocalDeliveryStatus.SENDING
+        "DELIVERED" -> LocalDeliveryStatus.DELIVERED_TO_PEER
+        else -> LocalDeliveryStatus.entries.firstOrNull { it.name == value } ?: LocalDeliveryStatus.QUEUED
+    }
 
     @TypeConverter
     fun fromAckStatus(value: AckStatus): String = value.name
@@ -40,6 +43,8 @@ class Converters {
     fun fromCloudStatus(value: CloudSyncStatus): String = value.name
 
     @TypeConverter
-    fun toCloudStatus(value: String): CloudSyncStatus =
-        CloudSyncStatus.entries.firstOrNull { it.name == value } ?: CloudSyncStatus.PENDING
+    fun toCloudStatus(value: String): CloudSyncStatus = when (value) {
+        "SYNCED" -> CloudSyncStatus.SYNCED_TO_AWS
+        else -> CloudSyncStatus.entries.firstOrNull { it.name == value } ?: CloudSyncStatus.PENDING
+    }
 }

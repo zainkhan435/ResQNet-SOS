@@ -29,12 +29,13 @@ This contract defines the single canonical JSON schema shared across:
 ### 2.2 `cat` (Emergency Category — required for `SOS`)
 | Value | Description | Base Severity Weight |
 |---|---|---|
-| `"MEDICAL"` | Injury, unconsciousness, medical trauma | 5 (Critical) |
+| `"MEDICAL"` | Injury, unconsciousness, medical trauma | 4 (High) |
 | `"TRAPPED"` | Collapsed structure, flood entrapment, rescue needed | 5 (Critical) |
 | `"FIRE"` | Active fire, smoke hazard, explosion risk | 4 (High) |
-| `"SECURITY"` | Immediate physical threat, violence, hazardous site | 4 (High) |
+| `"ACCIDENT"` | Vehicle collision, structural collapse, serious accident | 4 (High) |
+| `"SECURITY"` | Immediate physical threat, violence, hazardous site | 3 (Elevated) |
 | `"SUPPLIES"` | Urgent water, food, shelter, power/insulin shortage | 2 (Moderate) |
-| `"OTHER"` | Other verified emergency needing assistance | 2 (Moderate) |
+| `"OTHER"` | General emergency needing assistance | 2 (Moderate) |
 
 ### 2.3 `ackStatus` (Acknowledgement Status — required for `ACK`)
 | Value | Meaning |
@@ -151,13 +152,14 @@ ResQNet uses a transparent, reproducible severity formula (`prio` `1..5`) so res
 ## 7. Local & Cloud State Machines
 
 ### Local Delivery Lifecycle
-`QUEUED` → `SENT` → `DELIVERED` → `ACKNOWLEDGED` → `RESOLVED`
+`CREATED` → `QUEUED` → `SENDING` → `DELIVERED_TO_PEER` → `ACKNOWLEDGED` → `RESOLVED`
 
-- `QUEUED`: Saved locally in Room before P2P transmission.
-- `SENT`: Written to at least one active peer TCP socket.
-- `DELIVERED`: Peer confirmed receipt (via `HAVE` inventory or peer receipt).
+- `CREATED`: Saved locally in Room immediately on submit.
+- `QUEUED`: Waiting locally when no peer TCP socket is currently active.
+- `SENDING`: Written to at least one active peer TCP socket.
+- `DELIVERED_TO_PEER`: Peer confirmed receipt (via `HAVE` inventory or inbound arrival).
 - `ACKNOWLEDGED`: Valid `ACK` (`RESPONDER_ACK`) received/applied for `id`.
 - `RESOLVED`: Valid `ACK` (`RESOLVED`) received/applied for `id`.
 
 ### Cloud Synchronization Lifecycle
-`PENDING` → `SYNCING` → `SYNCED` (or `FAILED` → `SYNCING` on retry)
+`PENDING` → `SYNCING` → `SYNCED_TO_AWS` (or `FAILED` → `SYNCING` on retry)

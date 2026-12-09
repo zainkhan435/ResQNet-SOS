@@ -16,11 +16,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.resqnet.app.data.local.SosEntity
 import com.resqnet.app.data.local.UserSettings
+import com.resqnet.app.data.network.MeshTransportState
 import com.resqnet.app.domain.model.CloudSyncStatus
 import com.resqnet.app.domain.model.ProtocolConstants
 import com.resqnet.app.domain.model.UserRole
@@ -75,15 +76,15 @@ fun CloudSyncStatusScreen(
     onBack: () -> Unit
 ) {
     val pendingCount = reports.count { it.cloudStatus == CloudSyncStatus.PENDING }
-    val syncedCount = reports.count { it.cloudStatus == CloudSyncStatus.SYNCED }
+    val syncedCount = reports.count { it.cloudStatus == CloudSyncStatus.SYNCED_TO_AWS }
     val failedCount = reports.count { it.cloudStatus == CloudSyncStatus.FAILED }
 
     Scaffold(
         containerColor = NavyBackground,
         topBar = {
             ResQNetTopBar(
-                title = "Cloud Synchronization",
-                subtitle = if (isOnline) "Internet Available" else "Offline (Queued Safely)",
+                title = "AWS Cloud Synchronization",
+                subtitle = if (isOnline) "Internet Reachable" else "Offline (Queued Safely in Room)",
                 onBack = onBack
             )
         }
@@ -98,7 +99,7 @@ fun CloudSyncStatusScreen(
             item {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     StatTile("Pending", pendingCount.toString(), WarningAmber, Modifier.weight(1f))
-                    StatTile("Synced", syncedCount.toString(), ConnectedGreen, Modifier.weight(1f))
+                    StatTile("Synced AWS", syncedCount.toString(), ConnectedGreen, Modifier.weight(1f))
                     StatTile("Failed", failedCount.toString(), SosRed, Modifier.weight(1f))
                 }
             }
@@ -110,13 +111,13 @@ fun CloudSyncStatusScreen(
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("AWS Backend Status", style = MaterialTheme.typography.titleMedium)
+                        Text("AWS Serverless Endpoint", style = MaterialTheme.typography.titleMedium)
                         InfoRow(
-                            "Endpoint",
+                            "API Gateway",
                             settings.cloudApiUrl.ifBlank { "Not configured (Settings)" }
                         )
-                        InfoRow("Connectivity", if (isOnline) "Online" else "Offline")
-                        InfoRow("Last Run", lastSyncSummary)
+                        InfoRow("Internet Backhaul", if (isOnline) "Available" else "Offline")
+                        InfoRow("Last Sync Result", lastSyncSummary)
                         if (!cloudHealthMessage.isNullOrBlank()) {
                             Text(cloudHealthMessage, style = MaterialTheme.typography.bodyMedium, color = ResponderSky)
                         }
@@ -174,14 +175,14 @@ fun CloudSyncStatusScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("${report.category.name} • ${report.id.take(10)}", style = MaterialTheme.typography.titleMedium)
+                                Text("${report.category.label} • ${report.id.take(10)}", style = MaterialTheme.typography.titleMedium)
                                 StatusPill(report.cloudStatus.displayLabel, colorForCloudStatus(report.cloudStatus))
                             }
                             if (!report.cloudError.isNullOrBlank()) {
                                 Text("Last Error: ${report.cloudError}", style = MaterialTheme.typography.bodyMedium, color = SosRed)
                             }
                             Text(
-                                "Local State: ${report.localStatus.displayLabel} • Retries: ${report.cloudRetryCount}",
+                                "Peer State: ${report.localStatus.displayLabel} • Retries: ${report.cloudRetryCount}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = TextSecondary
                             )
@@ -196,6 +197,9 @@ fun CloudSyncStatusScreen(
 @Composable
 fun SettingsScreen(
     settings: UserSettings,
+    transport: MeshTransportState,
+    isOnline: Boolean,
+    reports: List<SosEntity>,
     onSaveSettings: (
         displayName: String,
         autoForward: Boolean,
@@ -205,6 +209,8 @@ fun SettingsScreen(
         cloudApiKey: String
     ) -> Unit,
     onSwitchRole: (UserRole) -> Unit,
+    onOpenDiagnostics: () -> Unit,
+    onOpenCloudSync: () -> Unit,
     onGenerateSyntheticDrill: () -> Unit,
     onClearSyntheticDrills: () -> Unit,
     onOpenAppInfo: () -> Unit,
@@ -218,10 +224,13 @@ fun SettingsScreen(
     var apiKey by remember(settings.cloudApiKey) { mutableStateOf(settings.cloudApiKey) }
     var savedBanner by remember { mutableStateOf<String?>(null) }
 
+    val syncedCount = reports.count { it.cloudStatus == CloudSyncStatus.SYNCED_TO_AWS }
+    val pendingCount = reports.count { it.cloudStatus != CloudSyncStatus.SYNCED_TO_AWS }
+
     Scaffold(
         containerColor = NavyBackground,
         topBar = {
-            ResQNetTopBar(title = "Settings", subtitle = "Device ID: ${settings.deviceId}", onBack = onBack)
+            ResQNetTopBar(title = "Settings & Diagnostics", subtitle = "Device ID: ${settings.deviceId}", onBack = onBack)
         }
     ) { padding ->
         Column(
@@ -232,6 +241,32 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            SectionTitle("Device & Permission Status")
+            Card(
+                colors = CardDefaults.cardColors(containerColor = NavySurface),
+                border = BorderStroke(1.dp, NavyBorder),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    InfoRow("Device ID", settings.deviceId)
+                    InfoRow("Wi-Fi Radio", if (transport.isWifiAdapterEnabled) "ON" else "OFF")
+                    InfoRow("P2P Permission", if (transport.hasP2pPermissions) "GRANTED" else "MISSING")
+                    InfoRow("Location Permission", if (transport.hasLocationPermission) "GRANTED" else "DENIED")
+                    InfoRow("AWS Sync Status", if (isOnline) "Online ($syncedCount synced, $pendingCount pending)" else "Offline ($pendingCount pending)")
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = onOpenDiagnostics, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, NavyBorder)) {
+                            Icon(Icons.Default.BugReport, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Diagnostics")
+                        }
+                        OutlinedButton(onClick = onOpenCloudSync, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, NavyBorder)) {
+                            Text("Cloud Sync")
+                        }
+                    }
+                }
+            }
+
             SectionTitle("Identity & Active Role")
             OutlinedTextField(
                 value = displayName,
@@ -257,7 +292,7 @@ fun SettingsScreen(
                 }
             }
 
-            SectionTitle("Controlled Mesh Forwarding")
+            SectionTitle("Store-and-Forward Relay")
             Card(
                 colors = CardDefaults.cardColors(containerColor = NavySurface),
                 border = BorderStroke(1.dp, NavyBorder),
@@ -271,7 +306,7 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Controlled Relay (TTL-bounded)", style = MaterialTheme.typography.titleMedium)
-                            Text("Forwards unseen SOS/ACK to other connected group sockets", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                            Text("Forwards unseen SOS/ACK to newly connected Wi-Fi Direct peers", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                         }
                         Switch(checked = autoForward, onCheckedChange = { autoForward = it })
                     }
@@ -280,7 +315,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Default Hop TTL (0..${ProtocolConstants.MAX_TTL}): $ttl", style = MaterialTheme.typography.bodyLarge)
+                        Text("Hop Limit TTL (0..${ProtocolConstants.MAX_TTL}): $ttl", style = MaterialTheme.typography.bodyLarge)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { if (ttl > 0) ttl-- }) { Text("-") }
                             OutlinedButton(onClick = { if (ttl < ProtocolConstants.MAX_TTL) ttl++ }) { Text("+") }
@@ -340,7 +375,7 @@ fun SettingsScreen(
                 Text(savedBanner!!, color = ConnectedGreen, style = MaterialTheme.typography.bodyMedium)
             }
 
-            SectionTitle("Demonstration & Diagnostics")
+            SectionTitle("Verification Tools")
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = onGenerateSyntheticDrill,
@@ -365,7 +400,7 @@ fun SettingsScreen(
             ) {
                 Icon(Icons.Default.Info, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Application Information & Limitations")
+                Text("Application Information & Topology")
             }
         }
     }
@@ -390,16 +425,12 @@ fun AppInfoScreen(onBack: () -> Unit) {
                 body = "Offline Emergency SOS Communication System built with Kotlin, Jetpack Compose, Room Database, Android Wi-Fi Direct (WifiP2pManager), bidirectional NDJSON TCP sockets on port 8888, WorkManager, and AWS serverless infrastructure."
             )
             InfoCard(
-                title = "How Offline Discovery & Delivery Work",
-                body = "One device forms a Wi-Fi Direct Group Owner (192.168.49.1) running a TCP ServerSocket on port 8888, while connected clients establish a full-duplex TCP Socket to the Group Owner. Both Citizen and Responder can exchange SOS, ACK, HELLO, and HAVE frames regardless of which phone became Group Owner."
-            )
-            InfoCard(
-                title = "Known Hardware & Networking Limitations",
-                body = "Stock unrooted Android devices operate in single-group star topology over Wi-Fi Direct and cannot simultaneously maintain unrelated ad-hoc mesh groups. ResQNet provides reliable two-device and group-level P2P messaging with TTL-bounded controlled forwarding and duplicate suppression, rather than falsely claiming universal multi-hop mesh radio routing."
+                title = "Supported Offline Topology (Direct P2P + Store-and-Forward)",
+                body = "Standard unrooted Android WifiP2pManager creates a direct single-group star topology (1 Group Owner at 192.168.49.1 + Group Client(s)). ResQNet reliably delivers messages directly inside the active P2P group and performs controlled, TTL-bounded store-and-forward when connecting sequentially to new peers—without claiming simultaneous multi-group mesh radio routing."
             )
             InfoCard(
                 title = "Emergency & Safety Notice",
-                body = "ResQNet complements—and never replaces—official public emergency services (e.g., 112 / 911 / 999) whenever cellular service is available. SNS cloud alerts during development are sent solely to verified test subscribers."
+                body = "ResQNet complements—and never replaces—official public emergency services (e.g., 112 / 911 / 999) whenever cellular coverage is available."
             )
         }
     }

@@ -1,5 +1,9 @@
 package com.resqnet.app.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.History
@@ -51,20 +56,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.resqnet.app.data.local.SosEntity
+import com.resqnet.app.data.local.UserSettings
 import com.resqnet.app.data.network.MeshTransportState
+import com.resqnet.app.domain.model.CloudSyncStatus
 import com.resqnet.app.domain.model.EmergencyCategory
 import com.resqnet.app.domain.model.GeoLocation
 import com.resqnet.app.domain.model.LocalDeliveryStatus
 import com.resqnet.app.domain.model.SeverityCalculator
-import com.resqnet.app.ui.components.ConnectionStatusBanner
+import com.resqnet.app.ui.components.DualConnectivityCard
 import com.resqnet.app.ui.components.EmptyPlaceholder
 import com.resqnet.app.ui.components.ResQNetTopBar
 import com.resqnet.app.ui.components.SectionTitle
 import com.resqnet.app.ui.components.SeverityBadge
 import com.resqnet.app.ui.components.SosReportCard
+import com.resqnet.app.ui.components.StatTile
 import com.resqnet.app.ui.components.StatusPill
 import com.resqnet.app.ui.components.colorForCloudStatus
 import com.resqnet.app.ui.components.colorForLocalStatus
@@ -77,30 +87,35 @@ import com.resqnet.app.ui.theme.ResponderSky
 import com.resqnet.app.ui.theme.SosRed
 import com.resqnet.app.ui.theme.TextPrimary
 import com.resqnet.app.ui.theme.TextSecondary
+import com.resqnet.app.ui.theme.WarningAmber
 
 @Composable
 fun CitizenHomeScreen(
-    displayName: String,
+    settings: UserSettings,
     transport: MeshTransportState,
     isOnline: Boolean,
     reports: List<SosEntity>,
     onCreateSos: () -> Unit,
     onOpenNearby: () -> Unit,
     onOpenHistory: () -> Unit,
-    onOpenNetworkStatus: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
     onOpenCloudSync: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenReportDetails: (String) -> Unit
 ) {
     val myReports = reports.filter { it.isMine }
+    val pendingCloudCount = reports.count { it.cloudStatus == CloudSyncStatus.PENDING || it.cloudStatus == CloudSyncStatus.FAILED }
 
     Scaffold(
         containerColor = NavyBackground,
         topBar = {
             ResQNetTopBar(
                 title = "ResQNet • Citizen",
-                subtitle = displayName,
+                subtitle = "${settings.displayName} (${settings.deviceId})",
                 actions = {
+                    IconButton(onClick = onOpenDiagnostics) {
+                        Icon(Icons.Default.BugReport, contentDescription = "Diagnostics", tint = ResponderSky)
+                    }
                     IconButton(onClick = onOpenCloudSync) {
                         Icon(Icons.Default.CloudSync, contentDescription = "Cloud Sync", tint = ResponderSky)
                     }
@@ -119,10 +134,12 @@ fun CitizenHomeScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                ConnectionStatusBanner(
+                DualConnectivityCard(
                     transport = transport,
-                    isOnline = isOnline,
-                    onClick = onOpenNetworkStatus
+                    isInternetAvailable = isOnline,
+                    pendingCloudCount = pendingCloudCount,
+                    onOpenDiagnostics = onOpenDiagnostics,
+                    onOpenCloudSync = onOpenCloudSync
                 )
             }
 
@@ -131,11 +148,11 @@ fun CitizenHomeScreen(
                     onClick = onCreateSos,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(84.dp),
+                        .height(86.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = SosRed, contentColor = TextPrimary),
                     shape = RoundedCornerShape(18.dp)
                 ) {
-                    Icon(Icons.Default.Sos, contentDescription = null, modifier = Modifier.size(34.dp))
+                    Icon(Icons.Default.Sos, contentDescription = null, modifier = Modifier.size(36.dp))
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(
@@ -144,7 +161,7 @@ fun CitizenHomeScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Works offline via Wi-Fi Direct & queues for AWS",
+                            text = "Saves offline immediately • Delivers via Wi-Fi Direct",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
@@ -156,17 +173,42 @@ fun CitizenHomeScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedButton(
+                    StatTile(
+                        label = "Discovered Peers",
+                        value = transport.discoveredPeers.size.toString(),
+                        accent = ResponderSky,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatTile(
+                        label = "TCP Linked",
+                        value = transport.tcpConnectedPeers.size.toString(),
+                        accent = if (transport.isTcpReady) ConnectedGreen else WarningAmber,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatTile(
+                        label = "Local SOS",
+                        value = reports.size.toString(),
+                        accent = TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
                         onClick = onOpenNearby,
                         modifier = Modifier
                             .weight(1f)
                             .height(50.dp),
-                        border = BorderStroke(1.dp, NavyBorder),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(Icons.Default.WifiFind, contentDescription = null, tint = ResponderSky)
+                        Icon(Icons.Default.WifiFind, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Nearby (${transport.discoveredPeers.size})", color = TextPrimary)
+                        Text("Nearby Devices")
                     }
                     OutlinedButton(
                         onClick = onOpenHistory,
@@ -183,17 +225,18 @@ fun CitizenHomeScreen(
                 }
             }
 
-            item { SectionTitle("Your Recent SOS Reports") }
+            item { SectionTitle("Recent SOS Reports") }
 
-            if (myReports.isEmpty()) {
+            if (reports.isEmpty()) {
                 item {
                     EmptyPlaceholder(
-                        title = "No SOS Reports Sent Yet",
-                        subtitle = "Connect to a nearby Responder via Wi-Fi Direct or create an emergency alert anytime."
+                        title = "No SOS Messages Stored",
+                        subtitle = "Tap Nearby Devices to connect via Wi-Fi Direct, or tap SEND EMERGENCY SOS anytime—even completely offline."
                     )
                 }
             } else {
-                items(myReports.take(10), key = { it.id }) { report ->
+                val displayList = if (myReports.isNotEmpty()) myReports else reports
+                items(displayList.take(10), key = { it.id }) { report ->
                     SosReportCard(report = report, onClick = { onOpenReportDetails(report.id) })
                 }
             }
@@ -210,24 +253,48 @@ fun CreateSosScreen(
         description: String,
         peopleCount: Int,
         injuredCount: Int,
+        priority: Int,
         includeLocation: Boolean,
         manualLoc: GeoLocation?
     ) -> Unit,
     onBack: () -> Unit
 ) {
-    var selectedCategory by remember { mutableStateOf(EmergencyCategory.TRAPPED) }
-    var description by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    var selectedCategory by remember { mutableStateOf(EmergencyCategory.MEDICAL) }
     var peopleCount by remember { mutableIntStateOf(1) }
     var injuredCount by remember { mutableIntStateOf(0) }
+    var selectedPriority by remember { mutableIntStateOf(SeverityCalculator.calculate(EmergencyCategory.MEDICAL, 1, 0)) }
+    var customPriorityChosen by remember { mutableStateOf(false) }
+    var description by remember { mutableStateOf("") }
     var includeLocation by remember { mutableStateOf(true) }
     var capturedLocation by remember { mutableStateOf<GeoLocation?>(null) }
-    var validationError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        capturedLocation = onCaptureLocation()
+    fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    var locationGranted by remember { mutableStateOf(hasLocationPermission()) }
+
+    val locPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        locationGranted = hasLocationPermission()
+        if (locationGranted) {
+            capturedLocation = onCaptureLocation()
+        }
     }
 
-    val previewPrio = SeverityCalculator.calculate(selectedCategory, peopleCount, injuredCount)
+    LaunchedEffect(locationGranted) {
+        if (locationGranted) {
+            capturedLocation = onCaptureLocation()
+        }
+    }
+
+    fun recomputeSuggestedPriority(cat: EmergencyCategory, people: Int, injured: Int) {
+        if (!customPriorityChosen) {
+            selectedPriority = SeverityCalculator.calculate(cat, people, injured)
+        }
+    }
 
     Scaffold(
         containerColor = NavyBackground,
@@ -249,21 +316,24 @@ fun CreateSosScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 SectionTitle("1. Emergency Category")
-                SeverityBadge(previewPrio)
+                SeverityBadge(selectedPriority)
             }
 
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                EmergencyCategory.entries.forEach { cat ->
+                EmergencyCategory.primaryFormCategories().forEach { cat ->
                     val selected = cat == selectedCategory
                     FilterChip(
                         selected = selected,
-                        onClick = { selectedCategory = cat },
-                        label = { Text(cat.name) },
+                        onClick = {
+                            selectedCategory = cat
+                            recomputeSuggestedPriority(cat, peopleCount, injuredCount)
+                        },
+                        label = { Text(cat.label) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = SosRed.copy(alpha = 0.25f),
+                            selectedContainerColor = SosRed.copy(alpha = 0.28f),
                             selectedLabelColor = TextPrimary,
                             containerColor = NavySurface,
                             labelColor = TextSecondary
@@ -272,21 +342,41 @@ fun CreateSosScreen(
                 }
             }
 
-            SectionTitle("2. Situation Description")
+            SectionTitle("2. Priority Level")
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(5, 4, 3, 2, 1).forEach { prio ->
+                    FilterChip(
+                        selected = selectedPriority == prio,
+                        onClick = {
+                            customPriorityChosen = true
+                            selectedPriority = prio
+                        },
+                        label = { Text("P$prio ${SeverityCalculator.labelForPriority(prio)}") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = if (prio >= 4) SosRed.copy(alpha = 0.25f) else ResponderSky.copy(alpha = 0.22f),
+                            selectedLabelColor = TextPrimary,
+                            containerColor = NavySurface,
+                            labelColor = TextSecondary
+                        )
+                    )
+                }
+            }
+
+            SectionTitle("3. Emergency Message (Optional)")
             OutlinedTextField(
                 value = description,
-                onValueChange = {
-                    description = it.take(1000)
-                    validationError = null
-                },
+                onValueChange = { description = it.take(1000) },
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 3,
                 maxLines = 5,
-                label = { Text("Describe hazard, landmarks, medical need") },
-                placeholder = { Text("e.g. Trapped on 2nd floor near school gate, water rising") }
+                label = { Text("Optional details, floor, landmarks, medical need") },
+                placeholder = { Text("Leave blank to send quick SOS, or describe your situation") }
             )
 
-            SectionTitle("3. People Affected & Injured")
+            SectionTitle("4. Affected & Injured People")
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -298,16 +388,32 @@ fun CreateSosScreen(
                         if (peopleCount > 1) {
                             peopleCount--
                             if (injuredCount > peopleCount) injuredCount = peopleCount
+                            recomputeSuggestedPriority(selectedCategory, peopleCount, injuredCount)
                         }
                     },
-                    onIncrement = { if (peopleCount < 999) peopleCount++ },
+                    onIncrement = {
+                        if (peopleCount < 999) {
+                            peopleCount++
+                            recomputeSuggestedPriority(selectedCategory, peopleCount, injuredCount)
+                        }
+                    },
                     modifier = Modifier.weight(1f)
                 )
                 StepperCard(
                     label = "Injured",
                     value = injuredCount,
-                    onDecrement = { if (injuredCount > 0) injuredCount-- },
-                    onIncrement = { if (injuredCount < peopleCount) injuredCount++ },
+                    onDecrement = {
+                        if (injuredCount > 0) {
+                            injuredCount--
+                            recomputeSuggestedPriority(selectedCategory, peopleCount, injuredCount)
+                        }
+                    },
+                    onIncrement = {
+                        if (injuredCount < peopleCount) {
+                            injuredCount++
+                            recomputeSuggestedPriority(selectedCategory, peopleCount, injuredCount)
+                        }
+                    },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -318,7 +424,7 @@ fun CreateSosScreen(
                 border = BorderStroke(1.dp, NavyBorder),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -331,42 +437,52 @@ fun CreateSosScreen(
                         }
                         Switch(checked = includeLocation, onCheckedChange = { includeLocation = it })
                     }
-                    Spacer(Modifier.height(6.dp))
+
                     val locText = when {
                         !includeLocation -> "Location omitted by user"
+                        !locationGranted -> "Location permission not granted (SOS will still send without GPS)"
                         capturedLocation != null ->
-                            "Lat ${"%.5f".format(capturedLocation!!.lat)}, Lng ${"%.5f".format(capturedLocation!!.lng)}"
-                        else -> "No cached GPS fix yet (offline GPS fallback will be checked on submit)"
+                            "GPS Ready: ${"%.5f".format(capturedLocation!!.lat)}, ${"%.5f".format(capturedLocation!!.lng)}"
+                        else -> "Location permission granted — no cached GPS fix available yet"
                     }
                     Text(locText, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = { capturedLocation = onCaptureLocation() },
-                        border = BorderStroke(1.dp, NavyBorder)
-                    ) {
-                        Text("Refresh Device GPS")
+
+                    if (includeLocation && !locationGranted) {
+                        OutlinedButton(
+                            onClick = {
+                                locPermLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            },
+                            border = BorderStroke(1.dp, NavyBorder)
+                        ) {
+                            Text("Grant GPS Location Permission")
+                        }
+                    } else if (includeLocation) {
+                        OutlinedButton(
+                            onClick = { capturedLocation = onCaptureLocation() },
+                            border = BorderStroke(1.dp, NavyBorder)
+                        ) {
+                            Text("Refresh Device GPS")
+                        }
                     }
                 }
             }
 
-            if (validationError != null) {
-                Text(validationError!!, color = SosRed, style = MaterialTheme.typography.bodyMedium)
-            }
-
             Button(
                 onClick = {
-                    if (description.trim().isEmpty()) {
-                        validationError = "Please enter a brief emergency description before sending."
-                    } else {
-                        onSubmitSos(
-                            selectedCategory,
-                            description.trim(),
-                            peopleCount,
-                            injuredCount,
-                            includeLocation,
-                            capturedLocation
-                        )
-                    }
+                    onSubmitSos(
+                        selectedCategory,
+                        description.trim(),
+                        peopleCount,
+                        injuredCount,
+                        selectedPriority,
+                        includeLocation && locationGranted,
+                        capturedLocation
+                    )
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -376,7 +492,7 @@ fun CreateSosScreen(
             ) {
                 Icon(Icons.Default.Sos, contentDescription = null)
                 Spacer(Modifier.width(10.dp))
-                Text("TRANSMIT SOS NOW", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("CONFIRM & SEND SOS", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -427,7 +543,7 @@ fun SosConfirmationScreen(
 ) {
     Scaffold(
         containerColor = NavyBackground,
-        topBar = { ResQNetTopBar(title = "SOS Broadcast Status") }
+        topBar = { ResQNetTopBar(title = "SOS Saved & Dispatched") }
     ) { padding ->
         Column(
             modifier = Modifier
@@ -447,24 +563,24 @@ fun SosConfirmationScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ConnectedGreen, modifier = Modifier.size(32.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text("Emergency Report Saved", style = MaterialTheme.typography.titleLarge)
+                        Text("Stored Safely in Room DB", style = MaterialTheme.typography.titleLarge)
                     }
                     if (report != null) {
                         Text("Message ID: ${report.id}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                        Text("Category: ${report.category.name} • Priority P${report.priority}", style = MaterialTheme.typography.bodyLarge)
+                        Text("Category: ${report.category.label} • Priority P${report.priority}", style = MaterialTheme.typography.bodyLarge)
                         Text(report.description, style = MaterialTheme.typography.bodyLarge)
                         Text("Created: ${formatTimestamp(report.createdAtMs)}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StatusPill(report.localStatus.displayLabel, colorForLocalStatus(report.localStatus))
-                            StatusPill(report.cloudStatus.displayLabel, colorForCloudStatus(report.cloudStatus))
+                            StatusPill("P2P: ${report.localStatus.displayLabel}", colorForLocalStatus(report.localStatus))
+                            StatusPill("AWS: ${report.cloudStatus.displayLabel}", colorForCloudStatus(report.cloudStatus))
                         }
 
-                        if (report.localStatus == LocalDeliveryStatus.QUEUED) {
+                        if (report.localStatus == LocalDeliveryStatus.QUEUED || report.localStatus == LocalDeliveryStatus.CREATED) {
                             Text(
-                                "No peer TCP socket was connected at submit time. Connect to a nearby Responder on Wi-Fi Direct and it will auto-sync immediately.",
+                                "Queued locally because no Wi-Fi Direct peer is connected yet. Connect via Nearby Devices and ResQNet will automatically transmit it.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = TextSecondary
+                                color = WarningAmber
                             )
                         }
                     }
@@ -478,7 +594,7 @@ fun SosConfirmationScreen(
                     .height(52.dp),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text("Check Nearby Wi-Fi Direct Devices")
+                Text("Open Nearby Devices (Wi-Fi Direct)")
             }
 
             OutlinedButton(
@@ -500,7 +616,7 @@ fun SosConfirmationScreen(
                 border = BorderStroke(1.dp, NavyBorder),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text("Return to Citizen Home")
+                Text("Return Home")
             }
         }
     }

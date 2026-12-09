@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     vm.incomingAlerts.collect { sos ->
                         snackbarHostState.showSnackbar(
-                            message = "SOS [P${sos.priority}] ${sos.category.name}: ${sos.description.take(60)}"
+                            message = "SOS [P${sos.priority}] ${sos.category.label}: ${sos.description.take(60)}"
                         )
                     }
                 }
@@ -53,5 +53,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (application as? ResQNetApplication)?.container?.meshController?.refreshEnvironmentState()
     }
 }

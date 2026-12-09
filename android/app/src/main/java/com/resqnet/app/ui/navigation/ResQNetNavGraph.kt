@@ -13,6 +13,7 @@ import com.resqnet.app.ui.screens.AppInfoScreen
 import com.resqnet.app.ui.screens.CitizenHomeScreen
 import com.resqnet.app.ui.screens.CloudSyncStatusScreen
 import com.resqnet.app.ui.screens.CreateSosScreen
+import com.resqnet.app.ui.screens.DiagnosticsScreen
 import com.resqnet.app.ui.screens.EmergencyDetailsScreen
 import com.resqnet.app.ui.screens.MessageHistoryScreen
 import com.resqnet.app.ui.screens.NearbyDevicesScreen
@@ -39,6 +40,7 @@ object Routes {
     const val EMERGENCY_DETAILS = "emergency_details/{sosId}"
     const val MESSAGE_HISTORY = "message_history"
     const val NETWORK_STATUS = "network_status"
+    const val DIAGNOSTICS = "diagnostics"
     const val CLOUD_SYNC_STATUS = "cloud_sync_status"
     const val SETTINGS = "settings"
     const val APP_INFO = "app_info"
@@ -101,14 +103,14 @@ fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
 
         composable(Routes.CITIZEN_HOME) {
             CitizenHomeScreen(
-                displayName = settings.displayName,
+                settings = settings,
                 transport = transport,
                 isOnline = isOnline,
                 reports = reportsNewest,
                 onCreateSos = { navController.navigate(Routes.CREATE_SOS) },
                 onOpenNearby = { navController.navigate(Routes.NEARBY_DEVICES) },
                 onOpenHistory = { navController.navigate(Routes.MESSAGE_HISTORY) },
-                onOpenNetworkStatus = { navController.navigate(Routes.NETWORK_STATUS) },
+                onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
                 onOpenCloudSync = { navController.navigate(Routes.CLOUD_SYNC_STATUS) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                 onOpenReportDetails = { id -> navController.navigate(Routes.emergencyDetails(id)) }
@@ -118,12 +120,13 @@ fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
         composable(Routes.CREATE_SOS) {
             CreateSosScreen(
                 onCaptureLocation = { viewModel.captureCurrentLocation() },
-                onSubmitSos = { category, description, peopleCount, injuredCount, includeLoc, manualLoc ->
+                onSubmitSos = { category, description, peopleCount, injuredCount, priority, includeLoc, manualLoc ->
                     viewModel.submitSos(
                         category = category,
                         description = description,
                         peopleCount = peopleCount,
                         injuredCount = injuredCount,
+                        priorityOverride = priority,
                         includeLocation = includeLoc,
                         manualLocation = manualLoc
                     ) { createdId ->
@@ -157,13 +160,17 @@ fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
         composable(Routes.NEARBY_DEVICES) {
             NearbyDevicesScreen(
                 transport = transport,
+                onRefreshEnvironment = { viewModel.refreshEnvironmentState() },
                 onDiscoverPeers = { viewModel.startPeerDiscovery() },
+                onRefreshPeers = { viewModel.refreshPeers() },
                 onStopDiscovery = { viewModel.stopPeerDiscovery() },
                 onConnectPeer = { addr ->
                     viewModel.connectToPeer(addr, preferGroupOwner = settings.role == UserRole.RESPONDER)
                     navController.navigate(Routes.WIFI_DIRECT_CONNECTION)
                 },
+                onDisconnectP2p = { viewModel.disconnectPeer() },
                 onOpenConnectionDetails = { navController.navigate(Routes.WIFI_DIRECT_CONNECTION) },
+                onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
                 onBack = { navController.popBackStack() }
             )
         }
@@ -174,19 +181,20 @@ fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
                 onRefresh = { viewModel.refreshP2pConnection() },
                 onDisconnect = { viewModel.disconnectPeer() },
                 onOpenNearby = { navController.navigate(Routes.NEARBY_DEVICES) },
+                onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
                 onBack = { navController.popBackStack() }
             )
         }
 
         composable(Routes.RESPONDER_DASHBOARD) {
             ResponderDashboardScreen(
-                displayName = settings.displayName,
+                settings = settings,
                 transport = transport,
                 isOnline = isOnline,
                 reports = reportsPriority,
                 onOpenNearby = { navController.navigate(Routes.NEARBY_DEVICES) },
                 onOpenHistory = { navController.navigate(Routes.MESSAGE_HISTORY) },
-                onOpenNetworkStatus = { navController.navigate(Routes.NETWORK_STATUS) },
+                onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
                 onOpenCloudSync = { navController.navigate(Routes.CLOUD_SYNC_STATUS) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                 onOpenDetails = { id -> navController.navigate(Routes.emergencyDetails(id)) }
@@ -222,6 +230,19 @@ fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
                 events = recentEvents,
                 onOpenNearby = { navController.navigate(Routes.NEARBY_DEVICES) },
                 onOpenConnection = { navController.navigate(Routes.WIFI_DIRECT_CONNECTION) },
+                onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(Routes.DIAGNOSTICS) {
+            DiagnosticsScreen(
+                settings = settings,
+                transport = transport,
+                isInternetAvailable = isOnline,
+                reports = reportsNewest,
+                onRefreshEnvironment = { viewModel.refreshEnvironmentState() },
+                onRetryDiscovery = { viewModel.refreshPeers() },
                 onBack = { navController.popBackStack() }
             )
         }
@@ -244,6 +265,9 @@ fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
         composable(Routes.SETTINGS) {
             SettingsScreen(
                 settings = settings,
+                transport = transport,
+                isOnline = isOnline,
+                reports = reportsNewest,
                 onSaveSettings = { name, fwd, ttl, autoSync, url, key ->
                     viewModel.updateSettings(name, fwd, ttl, autoSync, url, key)
                 },
@@ -258,6 +282,8 @@ fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
                         popUpTo(0) { inclusive = true }
                     }
                 },
+                onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
+                onOpenCloudSync = { navController.navigate(Routes.CLOUD_SYNC_STATUS) },
                 onGenerateSyntheticDrill = { viewModel.createSyntheticDrill() },
                 onClearSyntheticDrills = { viewModel.clearSyntheticDrills() },
                 onOpenAppInfo = { navController.navigate(Routes.APP_INFO) },

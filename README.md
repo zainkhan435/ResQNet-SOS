@@ -30,12 +30,12 @@ Citizens can broadcast structured, severity-scored **SOS alerts** directly to ne
 
 ## Key Features
 
-- **100% Offline SOS & ACK Exchange:** Uses `WifiP2pManager` + persistent NDJSON TCP sockets on port `8888`, running in an Android Foreground Service (`connectedDevice`).
+- **100% Offline SOS & ACK Exchange:** Uses `WifiP2pManager` (`MeshController` + `ResQNetMeshService` foreground service) + persistent NDJSON TCP sockets on port `8888`.
 - **Dual Independent Lifecycles:**
-  - Local Mesh Delivery: `QUEUED → SENT → DELIVERED → ACKNOWLEDGED → RESOLVED`
-  - Cloud Sync: `PENDING → SYNCING → SYNCED / FAILED`
-- **Unified Versioned Protocol (`v=1`):** Supports `SOS`, `ACK`, `HELLO`, and `HAVE` delta-inventory messages, unique UUID deduplication, and `TTL`-bounded controlled forwarding.
-- **Professional 15-Screen Compose Material 3 UI:** Dark-navy emergency operations theme with Citizen and Responder roles, live Wi-Fi Direct connection telemetry, priority-sorted Responder dashboard, and Cloud Sync console.
+  - Local Peer Delivery: `CREATED → QUEUED → SENDING → DELIVERED_TO_PEER → ACKNOWLEDGED → RESOLVED`
+  - Cloud Sync: `PENDING → SYNCING → SYNCED_TO_AWS / FAILED`
+- **Unified Versioned Protocol (`v=1`):** Supports `SOS`, `ACK`, `HELLO`, and `HAVE` delta-inventory messages, unique UUID deduplication, and `TTL`-bounded store-and-forward relay.
+- **Professional 16-Screen Compose Material 3 UI:** Dark-navy emergency operations theme with Citizen and Responder roles, live Wi-Fi Direct discovery & system connectivity checks, **Connectivity Diagnostics** screen, priority-sorted Responder dashboard, and Cloud Sync console.
 - **Serverless AWS Cloud Backend:** API Gateway REST API (`x-api-key`), Lambda validation & idempotency, DynamoDB (`PAY_PER_REQUEST`), SNS verified test notifications, CloudWatch alarms & dashboard, plus a web Operations Dashboard.
 
 ---

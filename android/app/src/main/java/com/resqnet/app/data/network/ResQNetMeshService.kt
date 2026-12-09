@@ -8,7 +8,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.wifi.p2p.WifiP2pInfo
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
@@ -17,19 +16,13 @@ import com.resqnet.app.MainActivity
 import com.resqnet.app.R
 import com.resqnet.app.ResQNetApplication
 import com.resqnet.app.data.local.SosEntity
-import com.resqnet.app.data.repository.MeshTransportBridge
-import com.resqnet.app.domain.model.ProtocolMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
-class ResQNetMeshService : Service(), MeshTransportBridge {
+class ResQNetMeshService : Service() {
 
     inner class LocalBinder : Binder() {
         fun getService(): ResQNetMeshService = this@ResQNetMeshService
@@ -38,96 +31,17 @@ class ResQNetMeshService : Service(), MeshTransportBridge {
     private val binder = LocalBinder()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private lateinit var wifiDirectManager: WifiDirectManager
-    private lateinit var tcpEngine: TcpTransportEngine
-
-    private val _transportState = MutableStateFlow(MeshTransportState())
-    override val transportState: StateFlow<MeshTransportState> = _transportState.asStateFlow()
-
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
         val app = application as ResQNetApplication
+        val controller = app.container.meshController
         val repo = app.container.repository
 
-        tcpEngine = TcpTransportEngine(
-            deviceIdProvider = { app.container.preferences.settings.value.deviceId },
-            displayNameProvider = { app.container.preferences.settings.value.displayName },
-            knownIdsProvider = { repo.getRecentKnownIds() },
-            onHandshakeSyncNeeded = { socketId, missingIds ->
-                val messages = repo.getMessagesForSync(missingIds)
-                messages.forEach { msg ->
-                    tcpEngine.sendToSocket(socketId, msg)
-                }
-            }
-        )
+        controller.initialize()
+        controller.setForegroundServiceRunning(true)
 
-        wifiDirectManager = WifiDirectManager(
-            context = this,
-            onConnectionInfoUpdated = { info: WifiP2pInfo ->
-                if (info.groupFormed) {
-                    if (info.isGroupOwner) {
-                        tcpEngine.startGroupOwnerServer()
-                    } else {
-                        val goHost = info.groupOwnerAddress?.hostAddress
-                        if (!goHost.isNullOrBlank()) {
-                            tcpEngine.connectToGroupOwner(goHost)
-                        }
-                    }
-                } else {
-                    tcpEngine.stopAllConnections()
-                }
-            },
-            onDisconnected = {
-                tcpEngine.stopAllConnections()
-            }
-        )
-
-        wifiDirectManager.initialize()
-        app.container.attachTransportService(this)
-
-        serviceScope.launch {
-            combine(wifiDirectManager.snapshot, tcpEngine.status) { p2p, tcp ->
-                MeshTransportState(
-                    isWifiP2pEnabled = p2p.isP2pEnabled,
-                    isDiscovering = p2p.isDiscovering,
-                    isGroupFormed = p2p.isGroupFormed,
-                    role = when {
-                        !p2p.isGroupFormed -> P2pConnectionRole.NONE
-                        p2p.isGroupOwner -> P2pConnectionRole.GROUP_OWNER
-                        else -> P2pConnectionRole.GROUP_CLIENT
-                    },
-                    groupOwnerIp = p2p.groupOwnerAddress,
-                    thisDeviceName = p2p.thisDeviceName,
-                    thisDeviceAddress = p2p.thisDeviceAddress,
-                    discoveredPeers = p2p.peers,
-                    tcpServerListening = tcp.serverListening,
-                    tcpConnectedPeers = tcp.connectedPeers,
-                    packetsSent = tcp.packetsSent,
-                    packetsReceived = tcp.packetsReceived,
-                    packetsForwarded = tcp.packetsForwarded,
-                    lastTransportEvent = tcp.lastEvent.ifBlank { p2p.statusMessage },
-                    lastError = tcp.lastError ?: p2p.lastError
-                )
-            }.collect { merged ->
-                _transportState.value = merged
-                updateNotification(merged)
-            }
-        }
-
-        serviceScope.launch {
-            tcpEngine.inboundPackets.collect { packet ->
-                repo.onInboundProtocolMessage(packet.message, packet.fromSocketId, packet.fromIp)
-            }
-        }
-
-        serviceScope.launch {
-            repo.incomingSosAlerts.collect { sos ->
-                showEmergencyAlertNotification(sos)
-            }
-        }
-
-        val notif = buildNotification(_transportState.value)
+        val notif = buildNotification(controller.transportState.value)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
@@ -137,37 +51,32 @@ class ResQNetMeshService : Service(), MeshTransportBridge {
         } else {
             startForeground(NOTIFICATION_ID, notif)
         }
+
+        serviceScope.launch {
+            controller.transportState.collect { state ->
+                updateNotification(state)
+            }
+        }
+
+        serviceScope.launch {
+            repo.incomingSosAlerts.collect { sos ->
+                showEmergencyAlertNotification(sos)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        (application as? ResQNetApplication)?.container?.meshController?.refreshEnvironmentState()
         return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onDestroy() {
-        (application as? ResQNetApplication)?.container?.detachTransportService(this)
-        tcpEngine.shutdown()
-        wifiDirectManager.release()
+        (application as? ResQNetApplication)?.container?.meshController?.setForegroundServiceRunning(false)
         serviceScope.cancel()
         super.onDestroy()
     }
-
-    override fun discoverPeers() = wifiDirectManager.discoverPeers()
-    override fun stopDiscovery() = wifiDirectManager.stopDiscovery()
-    override fun connectToPeer(address: String, preferGroupOwner: Boolean) =
-        wifiDirectManager.connectToPeer(address, preferGroupOwner)
-    override fun disconnectP2p() {
-        tcpEngine.stopAllConnections()
-        wifiDirectManager.disconnect()
-    }
-    override fun refreshConnectionInfo() = wifiDirectManager.requestConnectionInfoInternal()
-
-    override fun broadcast(message: ProtocolMessage, excludeSocketId: String?, isForward: Boolean): Int =
-        tcpEngine.broadcast(message, excludeSocketId = excludeSocketId, isForward = isForward)
-
-    override fun sendToSocket(socketId: String, message: ProtocolMessage): Boolean =
-        tcpEngine.sendToSocket(socketId, message)
 
     private fun ensureChannel() {
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -198,7 +107,7 @@ class ResQNetMeshService : Service(), MeshTransportBridge {
         )
         val notif = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("SOS [P${sos.priority}] ${sos.category.name} (${sos.peopleCount} affected)")
+            .setContentTitle("SOS [P${sos.priority}] ${sos.category.label} (${sos.peopleCount} affected)")
             .setContentText(sos.description)
             .setStyle(NotificationCompat.BigTextStyle().bigText(sos.description))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -225,9 +134,11 @@ class ResQNetMeshService : Service(), MeshTransportBridge {
             state.tcpConnectedPeers.isNotEmpty() ->
                 "Connected to ${state.tcpConnectedPeers.size} peer(s) via Wi-Fi Direct"
             state.isGroupFormed ->
-                "P2P Group active (${state.role.name}), waiting for TCP socket"
+                "P2P Group active (${state.role.name}), opening TCP port 8888"
             state.isDiscovering ->
                 "Scanning for nearby ResQNet devices..."
+            !state.isWifiAdapterEnabled ->
+                "Wi-Fi disabled — enable Wi-Fi for offline SOS"
             else ->
                 "Offline SOS radio standby"
         }

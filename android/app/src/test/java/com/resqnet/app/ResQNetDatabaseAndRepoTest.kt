@@ -1,7 +1,11 @@
 package com.resqnet.app
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.test.core.app.ApplicationProvider
 import com.resqnet.app.data.local.AppPreferences
 import com.resqnet.app.data.local.ResQNetDatabase
@@ -37,6 +41,7 @@ private class FakeTransportBridge : MeshTransportBridge {
     var peerCount = 1
 
     override fun discoverPeers() {}
+    override fun refreshPeers() {}
     override fun stopDiscovery() {}
     override fun connectToPeer(address: String, preferGroupOwner: Boolean) {}
     override fun disconnectP2p() {}
@@ -91,22 +96,24 @@ class ResQNetDatabaseAndRepoTest {
     }
 
     @Test
-    fun `SOS lifecycle progresses QUEUED to SENT to DELIVERED to ACKNOWLEDGED to RESOLVED`() = runBlocking {
+    fun `SOS lifecycle progresses QUEUED to SENDING to DELIVERED_TO_PEER to ACKNOWLEDGED to RESOLVED`() = runBlocking {
         bridge.peerCount = 0
         val created = repo.createAndSendSos(
-            category = EmergencyCategory.TRAPPED,
-            description = "Flooded ground floor",
+            category = EmergencyCategory.ACCIDENT,
+            description = "",
             peopleCount = 3,
             injuredCount = 1,
-            location = GeoLocation(24.86, 67.00, 12f)
+            location = GeoLocation(24.86, 67.00, 12f),
+            priorityOverride = 5
         )
         assertEquals(LocalDeliveryStatus.QUEUED, created.localStatus)
         assertEquals(CloudSyncStatus.PENDING, created.cloudStatus)
+        assertTrue(created.description.contains("Accident"))
 
         bridge.peerCount = 1
         val synced = repo.getMessagesForSync(listOf(created.id))
         assertEquals(1, synced.size)
-        assertEquals(LocalDeliveryStatus.SENT, db.sosDao().getById(created.id)!!.localStatus)
+        assertEquals(LocalDeliveryStatus.SENDING, db.sosDao().getById(created.id)!!.localStatus)
 
         repo.onInboundProtocolMessage(
             ProtocolMessage(
@@ -120,7 +127,7 @@ class ResQNetDatabaseAndRepoTest {
             fromSocketId = "sock-b",
             fromIp = "192.168.49.1"
         )
-        assertEquals(LocalDeliveryStatus.DELIVERED, db.sosDao().getById(created.id)!!.localStatus)
+        assertEquals(LocalDeliveryStatus.DELIVERED_TO_PEER, db.sosDao().getById(created.id)!!.localStatus)
 
         repo.onInboundProtocolMessage(
             ProtocolMessage(
@@ -147,7 +154,7 @@ class ResQNetDatabaseAndRepoTest {
     }
 
     @Test
-    fun `inbound SOS deduplicates repeats and forwards once with decremented TTL excluding source`() = runBlocking {
+    fun `inbound SOS deduplicates repeats, decrements TTL on store-and-forward, and stops at TTL 0`() = runBlocking {
         val inboundSos = ProtocolMessage(
             id = "sos-inbound-99",
             type = MessageType.SOS.name,
@@ -167,15 +174,29 @@ class ResQNetDatabaseAndRepoTest {
 
         val all = db.sosDao().observeAllByNewest().first()
         assertEquals(1, all.size)
-        // Forwarded exactly once with TTL=1 and excludeSocketId="sock-1"
+        assertEquals(1, all[0].hopCount)
+        assertEquals(1, all[0].ttl)
+        assertEquals("Citizen X", all[0].forwardedFrom)
+
         val forwarded = bridge.broadcasts.filter { it.first.type == MessageType.SOS.name }
         assertEquals(1, forwarded.size)
         assertEquals(1, forwarded[0].first.ttl)
         assertEquals("sock-1", forwarded[0].second)
+
+        // Store-and-forward to a newly connected peer should decrement stored TTL (1 -> 0)
+        val delta = repo.getMessagesForSync(listOf("sos-inbound-99"))
+        assertEquals(1, delta.size)
+        assertEquals(0, delta[0].ttl)
+        assertEquals(2, db.sosDao().getById("sos-inbound-99")!!.forwardedToCount)
+
+        // A message arriving with TTL = 0 is stored locally but NOT forwarded
+        val zeroTtl = inboundSos.copy(id = "sos-ttl-zero", ttl = 0)
+        repo.onInboundProtocolMessage(zeroTtl, fromSocketId = "sock-1", fromIp = "192.168.49.2")
+        assertEquals(0, repo.getMessagesForSync(listOf("sos-ttl-zero")).size)
     }
 
     @Test
-    fun `cloud sync transitions PENDING to SYNCED on 201 and retains FAILED on 500`() = runBlocking {
+    fun `cloud sync transitions PENDING to SYNCED_TO_AWS on 201 and retains FAILED on 500`() = runBlocking {
         prefs.updateCloudCredentials(mockServer.url("/v1").toString(), "test-api-key")
 
         val sos = repo.createAndSendSos(
@@ -186,14 +207,12 @@ class ResQNetDatabaseAndRepoTest {
             location = null
         )
 
-        // First attempt fails with HTTP 500
         mockServer.enqueue(MockResponse().setResponseCode(500).setBody("""{"ok":false}"""))
         val failOutcome = repo.syncPendingReportsToCloud()
         assertEquals(1, failOutcome.failedCount)
         assertTrue(failOutcome.shouldRetryLater)
         assertEquals(CloudSyncStatus.FAILED, db.sosDao().getById(sos.id)!!.cloudStatus)
 
-        // Second attempt succeeds with HTTP 201
         mockServer.enqueue(
             MockResponse()
                 .setResponseCode(201)
@@ -202,10 +221,97 @@ class ResQNetDatabaseAndRepoTest {
         val okOutcome = repo.syncPendingReportsToCloud()
         assertEquals(1, okOutcome.syncedCount)
         assertEquals(0, okOutcome.failedCount)
-        assertEquals(CloudSyncStatus.SYNCED, db.sosDao().getById(sos.id)!!.cloudStatus)
+        assertEquals(CloudSyncStatus.SYNCED_TO_AWS, db.sosDao().getById(sos.id)!!.cloudStatus)
 
         val recordedReq = mockServer.takeRequest()
         assertEquals("test-api-key", recordedReq.getHeader("x-api-key"))
         assertEquals("/v1/sos", recordedReq.path)
+    }
+
+    @Test
+    fun `Room MIGRATION_1_2 preserves legacy v1 records and maps legacy statuses cleanly`(): Unit = runBlocking {
+        val dbName = "migration_test.db"
+        context.deleteDatabase(dbName)
+
+        val v1Helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(1) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL(
+                            """
+                            CREATE TABLE IF NOT EXISTS sos_reports (
+                                id TEXT NOT NULL PRIMARY KEY,
+                                protocolVersion INTEGER NOT NULL,
+                                messageType TEXT NOT NULL,
+                                originDeviceId TEXT NOT NULL,
+                                senderName TEXT,
+                                createdAtMs INTEGER NOT NULL,
+                                ttl INTEGER NOT NULL,
+                                priority INTEGER NOT NULL,
+                                category TEXT NOT NULL,
+                                peopleCount INTEGER NOT NULL,
+                                injuredCount INTEGER NOT NULL,
+                                description TEXT NOT NULL,
+                                latitude REAL,
+                                longitude REAL,
+                                locationAccuracy REAL,
+                                isMine INTEGER NOT NULL,
+                                localStatus TEXT NOT NULL,
+                                ackStatus TEXT NOT NULL,
+                                ackMessageId TEXT,
+                                ackBy TEXT,
+                                ackNote TEXT,
+                                ackAtMs INTEGER,
+                                cloudStatus TEXT NOT NULL,
+                                cloudError TEXT,
+                                cloudRetryCount INTEGER NOT NULL,
+                                lastCloudAttemptMs INTEGER,
+                                syncedAtMs INTEGER
+                            )
+                            """.trimIndent()
+                        )
+                        db.execSQL(
+                            """
+                            CREATE TABLE IF NOT EXISTS peer_events (
+                                rowId INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                                messageId TEXT NOT NULL,
+                                direction TEXT NOT NULL,
+                                peerAddressOrName TEXT NOT NULL,
+                                summary TEXT NOT NULL,
+                                timestampMs INTEGER NOT NULL
+                            )
+                            """.trimIndent()
+                        )
+                        db.execSQL(
+                            """
+                            INSERT INTO sos_reports VALUES (
+                                'legacy-1', 1, 'SOS', 'dev-1', 'Phone A', 1765301400000, 3, 5,
+                                'TRAPPED', 2, 1, 'Legacy SOS', 24.86, 67.00, 10.0, 1,
+                                'SENT', 'NONE', NULL, NULL, NULL, NULL,
+                                'SYNCED', NULL, 0, NULL, 1765301405000
+                            )
+                            """.trimIndent()
+                        )
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+                })
+                .build()
+        )
+        v1Helper.writableDatabase.close()
+
+        val migrated = Room.databaseBuilder(context, ResQNetDatabase::class.java, dbName)
+            .addMigrations(ResQNetDatabase.MIGRATION_1_2)
+            .allowMainThreadQueries()
+            .build()
+
+        val row = migrated.sosDao().getById("legacy-1")!!
+        assertEquals(LocalDeliveryStatus.SENDING, row.localStatus)
+        assertEquals(CloudSyncStatus.SYNCED_TO_AWS, row.cloudStatus)
+        assertEquals(0, row.hopCount)
+        migrated.close()
+        context.deleteDatabase(dbName)
+        Unit
     }
 }

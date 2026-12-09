@@ -1,4 +1,4 @@
-const CATEGORIES = ['TRAPPED', 'MEDICAL', 'FIRE', 'SECURITY', 'SUPPLIES', 'OTHER'];
+const CATEGORIES = ['TRAPPED', 'MEDICAL', 'FIRE', 'ACCIDENT', 'SECURITY', 'SUPPLIES', 'OTHER'];
 
 const params = new URLSearchParams(window.location.search);
 const inferredApiUrl = window.location.hostname.includes('execute-api.')

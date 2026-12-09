@@ -3,7 +3,7 @@ package com.resqnet.app
 import android.app.Application
 import com.resqnet.app.data.local.AppPreferences
 import com.resqnet.app.data.local.ResQNetDatabase
-import com.resqnet.app.data.network.ResQNetMeshService
+import com.resqnet.app.data.network.MeshController
 import com.resqnet.app.data.remote.CloudApiClient
 import com.resqnet.app.data.remote.CloudSyncWorker
 import com.resqnet.app.data.remote.ConnectivityObserver
@@ -21,32 +21,33 @@ class AppContainer(private val application: Application) {
     val cloudApiClient = CloudApiClient()
     val connectivityObserver = ConnectivityObserver(application)
 
-    val repository = ResQNetRepository(
-        appContext = application,
-        sosDao = database.sosDao(),
+    lateinit var repository: ResQNetRepository
+        private set
+
+    val meshController = MeshController(
+        context = application,
         preferences = preferences,
-        cloudApiClient = cloudApiClient
+        repositoryProvider = { repository }
     )
 
     init {
+        repository = ResQNetRepository(
+            appContext = application,
+            sosDao = database.sosDao(),
+            preferences = preferences,
+            cloudApiClient = cloudApiClient
+        )
+        meshController.initialize()
         scope.launch {
-            connectivityObserver.isOnline
-                .collect { online ->
-                    if (online && preferences.settings.value.autoCloudSyncEnabled) {
-                        CloudSyncWorker.enqueue(application, immediateOnlyIfConnected = false)
-                    }
+            repository.attachService(meshController)
+        }
+        scope.launch {
+            connectivityObserver.isOnline.collect { online ->
+                if (online && preferences.settings.value.autoCloudSyncEnabled) {
+                    CloudSyncWorker.enqueue(application, immediateOnlyIfConnected = false)
                 }
+            }
         }
-    }
-
-    fun attachTransportService(service: ResQNetMeshService) {
-        scope.launch {
-            repository.attachService(service)
-        }
-    }
-
-    fun detachTransportService(service: ResQNetMeshService) {
-        repository.detachService(service)
     }
 }
 

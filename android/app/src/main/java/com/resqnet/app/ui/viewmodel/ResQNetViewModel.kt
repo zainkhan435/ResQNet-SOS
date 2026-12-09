@@ -43,9 +43,6 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
 
     val incomingAlerts = repo.incomingSosAlerts
 
-    private val _lastCreatedSosId = MutableStateFlow<String?>(null)
-    val lastCreatedSosId: StateFlow<String?> = _lastCreatedSosId.asStateFlow()
-
     private val _cloudHealthMessage = MutableStateFlow<String?>(null)
     val cloudHealthMessage: StateFlow<String?> = _cloudHealthMessage.asStateFlow()
 
@@ -53,6 +50,10 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
     val isSyncingNow: StateFlow<Boolean> = _isSyncingNow.asStateFlow()
 
     fun observeReport(id: String): Flow<SosEntity?> = repo.observeById(id)
+
+    fun refreshEnvironmentState() {
+        container.meshController.refreshEnvironmentState()
+    }
 
     fun selectRole(role: UserRole, completeOnboarding: Boolean = true) {
         prefs.setRole(role, markOnboarded = completeOnboarding)
@@ -78,6 +79,7 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
         description: String,
         peopleCount: Int,
         injuredCount: Int,
+        priorityOverride: Int?,
         includeLocation: Boolean,
         manualLocation: GeoLocation?,
         onCreated: (String) -> Unit
@@ -93,9 +95,9 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
                 description = description,
                 peopleCount = peopleCount,
                 injuredCount = injuredCount,
-                location = resolvedLoc
+                location = resolvedLoc,
+                priorityOverride = priorityOverride
             )
-            _lastCreatedSosId.value = created.id
             onCreated(created.id)
         }
     }
@@ -113,6 +115,7 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun startPeerDiscovery() = repo.startPeerDiscovery()
+    fun refreshPeers() = repo.refreshPeers()
     fun stopPeerDiscovery() = repo.stopPeerDiscovery()
     fun connectToPeer(address: String, preferGroupOwner: Boolean = false) =
         repo.connectToPeer(address, preferGroupOwner)
@@ -129,8 +132,6 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
             }
         }
     }
-
-    fun enqueueBackgroundSync() = repo.triggerManualCloudSync()
 
     fun testCloudHealth() {
         viewModelScope.launch {

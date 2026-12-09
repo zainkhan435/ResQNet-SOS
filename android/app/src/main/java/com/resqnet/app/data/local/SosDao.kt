@@ -30,13 +30,16 @@ interface SosDao {
     @Query("SELECT EXISTS(SELECT 1 FROM sos_reports WHERE id = :id)")
     suspend fun exists(id: String): Boolean
 
+    @Query("SELECT COUNT(*) FROM sos_reports")
+    suspend fun countAll(): Int
+
     @Query("SELECT id FROM sos_reports ORDER BY createdAtMs DESC LIMIT :limit")
     suspend fun getRecentIds(limit: Int = 150): List<String>
 
-    @Query("SELECT * FROM sos_reports WHERE id IN (:ids)")
+    @Query("SELECT * FROM sos_reports WHERE id IN (:ids) ORDER BY createdAtMs ASC")
     suspend fun getByIds(ids: List<String>): List<SosEntity>
 
-    @Query("SELECT * FROM sos_reports WHERE localStatus IN ('QUEUED', 'SENT') ORDER BY createdAtMs ASC")
+    @Query("SELECT * FROM sos_reports WHERE localStatus IN ('CREATED', 'QUEUED', 'SENDING') ORDER BY createdAtMs ASC")
     suspend fun getPendingOutbound(): List<SosEntity>
 
     @Query(
@@ -45,17 +48,21 @@ interface SosDao {
     suspend fun getPendingCloudSync(): List<SosEntity>
 
     @Query(
-        "UPDATE sos_reports SET localStatus = :newStatus WHERE id = :id"
+        "UPDATE sos_reports SET localStatus = :newStatus, deliveredAtMs = COALESCE(:deliveredAtMs, deliveredAtMs) WHERE id = :id"
     )
-    suspend fun updateLocalStatusRaw(id: String, newStatus: LocalDeliveryStatus)
+    suspend fun updateLocalStatusRaw(id: String, newStatus: LocalDeliveryStatus, deliveredAtMs: Long? = null)
 
     @Transaction
     suspend fun advanceLocalStatus(id: String, nextStatus: LocalDeliveryStatus): Boolean {
         val current = getById(id) ?: return false
         if (!current.localStatus.canAdvanceTo(nextStatus)) return false
-        updateLocalStatusRaw(id, nextStatus)
+        val delivMs = if (nextStatus == LocalDeliveryStatus.DELIVERED_TO_PEER) System.currentTimeMillis() else null
+        updateLocalStatusRaw(id, nextStatus, delivMs)
         return true
     }
+
+    @Query("UPDATE sos_reports SET forwardedToCount = forwardedToCount + :delta WHERE id = :id")
+    suspend fun incrementForwardedToCount(id: String, delta: Int)
 
     @Query(
         """
@@ -66,7 +73,7 @@ interface SosDao {
             ackNote = :ackNote,
             ackAtMs = :ackAtMs,
             localStatus = :localStatus,
-            cloudStatus = CASE WHEN cloudStatus = 'SYNCED' THEN 'PENDING' ELSE cloudStatus END
+            cloudStatus = CASE WHEN cloudStatus = 'SYNCED_TO_AWS' OR cloudStatus = 'SYNCED' THEN 'PENDING' ELSE cloudStatus END
         WHERE id = :sosId
         """
     )

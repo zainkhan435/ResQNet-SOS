@@ -26,15 +26,18 @@ enum class MessageType {
 }
 
 enum class EmergencyCategory(val label: String, val basePriority: Int) {
-    TRAPPED("Trapped / Rescue", 4),
-    MEDICAL("Medical Emergency", 4),
-    FIRE("Fire / Hazard", 3),
+    MEDICAL("Medical", 4),
+    FIRE("Fire", 4),
+    ACCIDENT("Accident", 4),
+    TRAPPED("Trapped", 5),
+    OTHER("General Emergency", 2),
     SECURITY("Security Threat", 3),
-    SUPPLIES("Food / Water / Supplies", 2),
-    OTHER("Other Emergency", 2);
+    SUPPLIES("Food / Water / Supplies", 2);
 
     companion object {
         fun fromWire(value: String?): EmergencyCategory? = entries.firstOrNull { it.name == value }
+        fun primaryFormCategories(): List<EmergencyCategory> =
+            listOf(MEDICAL, FIRE, ACCIDENT, TRAPPED, OTHER)
     }
 }
 
@@ -49,20 +52,21 @@ enum class AckStatus {
 }
 
 enum class LocalDeliveryStatus(val rank: Int, val displayLabel: String) {
-    QUEUED(0, "Queued"),
-    SENT(1, "Sent via Wi-Fi Direct"),
-    DELIVERED(2, "Delivered to Peer"),
-    ACKNOWLEDGED(3, "Responder Acknowledged"),
-    RESOLVED(4, "Resolved");
+    CREATED(0, "CREATED"),
+    QUEUED(1, "QUEUED"),
+    SENDING(2, "SENDING"),
+    DELIVERED_TO_PEER(3, "DELIVERED_TO_PEER"),
+    ACKNOWLEDGED(4, "ACKNOWLEDGED"),
+    RESOLVED(5, "RESOLVED");
 
     fun canAdvanceTo(next: LocalDeliveryStatus): Boolean = next.rank > this.rank
 }
 
 enum class CloudSyncStatus(val displayLabel: String) {
-    PENDING("Pending Sync"),
-    SYNCING("Syncing..."),
-    SYNCED("Synced to AWS"),
-    FAILED("Sync Failed (Will Retry)")
+    PENDING("PENDING"),
+    SYNCING("SYNCING"),
+    SYNCED_TO_AWS("SYNCED_TO_AWS"),
+    FAILED("FAILED")
 }
 
 enum class UserRole(val displayName: String) {

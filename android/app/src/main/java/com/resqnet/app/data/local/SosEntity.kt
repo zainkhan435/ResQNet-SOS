@@ -40,7 +40,11 @@ data class SosEntity(
     val cloudError: String? = null,
     val cloudRetryCount: Int = 0,
     val lastCloudAttemptMs: Long? = null,
-    val syncedAtMs: Long? = null
+    val syncedAtMs: Long? = null,
+    val hopCount: Int = 0,
+    val forwardedFrom: String? = null,
+    val forwardedToCount: Int = 0,
+    val deliveredAtMs: Long? = null
 ) {
     fun toSosProtocolMessage(): ProtocolMessage = ProtocolMessage(
         v = protocolVersion,

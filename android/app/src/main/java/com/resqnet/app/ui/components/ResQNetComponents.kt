@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,7 +19,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -38,12 +43,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.resqnet.app.data.local.SosEntity
+import com.resqnet.app.data.network.DiscoveryStatus
 import com.resqnet.app.data.network.MeshTransportState
+import com.resqnet.app.domain.model.AckStatus
 import com.resqnet.app.domain.model.CloudSyncStatus
 import com.resqnet.app.domain.model.LocalDeliveryStatus
 import com.resqnet.app.domain.model.SeverityCalculator
 import com.resqnet.app.ui.theme.ConnectedGreen
-import com.resqnet.app.ui.theme.NavyBackground
 import com.resqnet.app.ui.theme.NavyBorder
 import com.resqnet.app.ui.theme.NavySurface
 import com.resqnet.app.ui.theme.NavySurfaceElevated
@@ -137,9 +143,10 @@ fun SeverityBadge(priority: Int) {
 }
 
 fun colorForLocalStatus(status: LocalDeliveryStatus): Color = when (status) {
+    LocalDeliveryStatus.CREATED -> WarningAmber
     LocalDeliveryStatus.QUEUED -> WarningAmber
-    LocalDeliveryStatus.SENT -> ResponderSky
-    LocalDeliveryStatus.DELIVERED -> ConnectedGreen
+    LocalDeliveryStatus.SENDING -> ResponderSky
+    LocalDeliveryStatus.DELIVERED_TO_PEER -> ConnectedGreen
     LocalDeliveryStatus.ACKNOWLEDGED -> ConnectedGreen
     LocalDeliveryStatus.RESOLVED -> ConnectedGreen
 }
@@ -147,67 +154,155 @@ fun colorForLocalStatus(status: LocalDeliveryStatus): Color = when (status) {
 fun colorForCloudStatus(status: CloudSyncStatus): Color = when (status) {
     CloudSyncStatus.PENDING -> WarningAmber
     CloudSyncStatus.SYNCING -> ResponderSky
-    CloudSyncStatus.SYNCED -> ConnectedGreen
+    CloudSyncStatus.SYNCED_TO_AWS -> ConnectedGreen
     CloudSyncStatus.FAILED -> SosRed
 }
 
+/**
+ * Strictly separates Wi-Fi Direct peer readiness from Internet/AWS connectivity
+ * so the dashboard never misleads the user into thinking a peer is connected merely
+ * because mobile data or a router has internet.
+ */
 @Composable
-fun ConnectionStatusBanner(
+fun DualConnectivityCard(
     transport: MeshTransportState,
-    isOnline: Boolean,
-    onClick: () -> Unit
+    isInternetAvailable: Boolean,
+    pendingCloudCount: Int,
+    onOpenDiagnostics: () -> Unit,
+    onOpenCloudSync: () -> Unit
 ) {
-    val (dotColor, title, detail) = when {
+    val (p2pColor, p2pTitle, p2pSubtitle) = when {
         transport.isTcpReady -> Triple(
             ConnectedGreen,
-            "Wi-Fi Direct + TCP Ready (${transport.tcpConnectedPeers.size} peer)",
-            transport.lastTransportEvent
+            "Wi-Fi Direct Connected (${transport.tcpConnectedPeers.size} peer)",
+            "TCP port 8888 active • ${transport.role.name}"
         )
         transport.isGroupFormed -> Triple(
             WarningAmber,
             "P2P Group Formed (${transport.role.name})",
-            "Establishing TCP port 8888 channel..."
+            "Establishing TCP socket channel on port 8888..."
         )
-        transport.isWifiP2pEnabled -> Triple(
+        !transport.isWifiAdapterEnabled -> Triple(
+            SosRed,
+            "Wi-Fi Adapter Disabled",
+            "Turn Wi-Fi ON for offline peer discovery"
+        )
+        !transport.hasP2pPermissions -> Triple(
             WarningAmber,
-            "Offline Mesh Standby",
-            "Tap to discover & connect nearby devices"
+            "P2P Permission Required",
+            "Grant Nearby Wi-Fi / Location permission"
+        )
+        transport.discoveryStatus == DiscoveryStatus.SCANNING ||
+            transport.discoveryStatus == DiscoveryStatus.ACTIVE -> Triple(
+            ResponderSky,
+            "Discovering Nearby Peers...",
+            "${transport.discoveredPeers.size} device(s) seen so far"
+        )
+        transport.lastError != null -> Triple(
+            SosRed,
+            "Wi-Fi Direct Needs Attention",
+            transport.lastError
         )
         else -> Triple(
-            SosRed,
-            "Wi-Fi Direct Unavailable",
-            "Turn ON Wi-Fi & Location for offline SOS"
+            WarningAmber,
+            "Wi-Fi Direct Standby (0 Peers Connected)",
+            "Tap Nearby Devices to discover & link phones"
         )
     }
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = NavySurfaceElevated),
-        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.4f)),
-        shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Card(
+            modifier = Modifier
+                .weight(1.25f)
+                .clickable(onClick = onOpenDiagnostics),
+            colors = CardDefaults.cardColors(containerColor = NavySurfaceElevated),
+            border = BorderStroke(1.dp, p2pColor.copy(alpha = 0.5f)),
+            shape = RoundedCornerShape(14.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                Text(detail, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(p2pColor)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = if (transport.isWifiAdapterEnabled) Icons.Default.WifiTethering else Icons.Default.WifiOff,
+                        contentDescription = null,
+                        tint = p2pColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "OFFLINE P2P",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = p2pColor
+                    )
+                }
+                Text(
+                    text = p2pTitle,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = p2pSubtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Spacer(Modifier.width(8.dp))
-            StatusPill(
-                text = if (isOnline) "ONLINE" else "OFFLINE",
-                color = if (isOnline) ConnectedGreen else WarningAmber
-            )
+        }
+
+        val cloudColor = if (isInternetAvailable) ResponderSky else TextSecondary
+        Card(
+            modifier = Modifier
+                .weight(0.95f)
+                .clickable(onClick = onOpenCloudSync),
+            colors = CardDefaults.cardColors(containerColor = NavySurface),
+            border = BorderStroke(1.dp, NavyBorder),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (isInternetAvailable) Icons.Default.CloudDone else Icons.Default.CloudOff,
+                        contentDescription = null,
+                        tint = cloudColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "AWS CLOUD",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cloudColor
+                    )
+                }
+                Text(
+                    text = if (isInternetAvailable) "Internet Ready" else "No Internet",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Text(
+                    text = if (pendingCloudCount > 0) {
+                        "$pendingCloudCount queued for sync"
+                    } else {
+                        "Queue synced / idle"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (pendingCloudCount > 0) WarningAmber else TextSecondary,
+                    maxLines = 2
+                )
+            }
         }
     }
 }
@@ -238,6 +333,7 @@ fun StatTile(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SosReportCard(
     report: SosEntity,
@@ -251,7 +347,7 @@ fun SosReportCard(
         border = BorderStroke(
             1.dp,
             if (report.priority >= 4 && report.localStatus != LocalDeliveryStatus.RESOLVED) {
-                SosRed.copy(alpha = 0.5f)
+                SosRed.copy(alpha = 0.55f)
             } else {
                 NavyBorder
             }
@@ -264,10 +360,13 @@ fun SosReportCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     SeverityBadge(report.priority)
                     Text(
-                        text = report.category.name,
+                        text = report.category.label.uppercase(),
                         style = MaterialTheme.typography.titleMedium,
                         color = TextPrimary
                     )
@@ -294,8 +393,15 @@ fun SosReportCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val relayNote = buildString {
+                    append(report.senderName ?: report.originDeviceId)
+                    append(" • ")
+                    append("${report.peopleCount} affected")
+                    if (report.injuredCount > 0) append(" (${report.injuredCount} injured)")
+                    if (report.hopCount > 0) append(" • Hop ${report.hopCount}")
+                }
                 Text(
-                    text = "${report.senderName ?: report.originDeviceId} • ${report.peopleCount} affected (${report.injuredCount} injured)",
+                    text = relayNote,
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     modifier = Modifier.weight(1f),
@@ -313,15 +419,24 @@ fun SosReportCard(
             }
 
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 StatusPill(
-                    text = report.localStatus.displayLabel,
+                    text = "P2P: ${report.localStatus.displayLabel}",
                     color = colorForLocalStatus(report.localStatus)
                 )
                 StatusPill(
-                    text = report.cloudStatus.displayLabel,
+                    text = "AWS: ${report.cloudStatus.displayLabel}",
                     color = colorForCloudStatus(report.cloudStatus)
                 )
+                if (report.ackStatus != AckStatus.NONE) {
+                    StatusPill(
+                        text = report.ackStatus.name,
+                        color = ConnectedGreen
+                    )
+                }
             }
         }
     }
