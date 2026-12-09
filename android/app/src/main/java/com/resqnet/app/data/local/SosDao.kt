@@ -33,14 +33,14 @@ interface SosDao {
     @Query("SELECT COUNT(*) FROM sos_reports")
     suspend fun countAll(): Int
 
-    @Query("SELECT id FROM sos_reports ORDER BY createdAtMs DESC LIMIT :limit")
-    suspend fun getRecentIds(limit: Int = 150): List<String>
+    @Query("SELECT id FROM sos_reports WHERE expiresAtMs > :nowMs ORDER BY createdAtMs DESC LIMIT :limit")
+    suspend fun getRecentIds(limit: Int = 150, nowMs: Long = System.currentTimeMillis()): List<String>
 
     @Query("SELECT * FROM sos_reports WHERE id IN (:ids) ORDER BY createdAtMs ASC")
     suspend fun getByIds(ids: List<String>): List<SosEntity>
 
-    @Query("SELECT * FROM sos_reports WHERE localStatus IN ('CREATED', 'QUEUED', 'SENDING') ORDER BY createdAtMs ASC")
-    suspend fun getPendingOutbound(): List<SosEntity>
+    @Query("SELECT * FROM sos_reports WHERE localStatus IN ('CREATED', 'QUEUED', 'SENDING') AND expiresAtMs > :nowMs ORDER BY createdAtMs ASC")
+    suspend fun getPendingOutbound(nowMs: Long = System.currentTimeMillis()): List<SosEntity>
 
     @Query(
         "SELECT * FROM sos_reports WHERE cloudStatus IN ('PENDING', 'FAILED') ORDER BY createdAtMs ASC"
@@ -61,8 +61,32 @@ interface SosDao {
         return true
     }
 
-    @Query("UPDATE sos_reports SET forwardedToCount = forwardedToCount + :delta WHERE id = :id")
+    @Query(
+        "UPDATE sos_reports SET forwardedToCount = forwardedToCount + :delta, forwardedThroughRelay = 1 WHERE id = :id"
+    )
     suspend fun incrementForwardedToCount(id: String, delta: Int)
+
+    @Query("UPDATE sos_reports SET reachedDevicesCsv = :reachedCsv, forwardedThroughRelay = :relayed WHERE id = :id")
+    suspend fun updateReachedDevices(id: String, reachedCsv: String, relayed: Boolean)
+
+    @Query("UPDATE sos_reports SET s3AttachmentKey = :key WHERE id = :id")
+    suspend fun updateAttachmentKey(id: String, key: String)
+
+    @Transaction
+    suspend fun recordReachedDevices(id: String, deviceLabels: List<String>, viaRelay: Boolean = false): Boolean {
+        val current = getById(id) ?: return false
+        val merged = (current.reachedDevicesList() + deviceLabels)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        val csv = SosEntity.encodeCsv(merged)
+        val isRelayed = current.forwardedThroughRelay || viaRelay || merged.size > 1
+        if (csv == current.reachedDevicesCsv && isRelayed == current.forwardedThroughRelay) {
+            return false
+        }
+        updateReachedDevices(id, csv, isRelayed)
+        return true
+    }
 
     @Query(
         """

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Card
@@ -49,12 +50,12 @@ import com.resqnet.app.domain.model.AckStatus
 import com.resqnet.app.domain.model.CloudSyncStatus
 import com.resqnet.app.domain.model.LocalDeliveryStatus
 import com.resqnet.app.domain.model.SeverityCalculator
+import com.resqnet.app.ui.theme.CardBorder
+import com.resqnet.app.ui.theme.CardSurface
 import com.resqnet.app.ui.theme.ConnectedGreen
-import com.resqnet.app.ui.theme.NavyBorder
-import com.resqnet.app.ui.theme.NavySurface
-import com.resqnet.app.ui.theme.NavySurfaceElevated
-import com.resqnet.app.ui.theme.ResponderSky
 import com.resqnet.app.ui.theme.SosRed
+import com.resqnet.app.ui.theme.SubtleSurface
+import com.resqnet.app.ui.theme.TealPrimary
 import com.resqnet.app.ui.theme.TextPrimary
 import com.resqnet.app.ui.theme.TextSecondary
 import com.resqnet.app.ui.theme.WarningAmber
@@ -72,7 +73,7 @@ fun ResQNetTopBar(
 ) {
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = NavySurface,
+            containerColor = CardSurface,
             titleContentColor = TextPrimary
         ),
         navigationIcon = {
@@ -91,6 +92,7 @@ fun ResQNetTopBar(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -117,8 +119,8 @@ fun StatusPill(
 ) {
     Surface(
         modifier = modifier,
-        color = color.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.45f)),
+        color = color.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.35f)),
         shape = RoundedCornerShape(999.dp)
     ) {
         Text(
@@ -137,7 +139,7 @@ fun SeverityBadge(priority: Int) {
     val color = when {
         priority >= 4 -> SosRed
         priority == 3 -> WarningAmber
-        else -> ResponderSky
+        else -> TealPrimary
     }
     StatusPill(text = "P$priority ${SeverityCalculator.labelForPriority(priority)}", color = color)
 }
@@ -145,7 +147,7 @@ fun SeverityBadge(priority: Int) {
 fun colorForLocalStatus(status: LocalDeliveryStatus): Color = when (status) {
     LocalDeliveryStatus.CREATED -> WarningAmber
     LocalDeliveryStatus.QUEUED -> WarningAmber
-    LocalDeliveryStatus.SENDING -> ResponderSky
+    LocalDeliveryStatus.SENDING -> TealPrimary
     LocalDeliveryStatus.DELIVERED_TO_PEER -> ConnectedGreen
     LocalDeliveryStatus.ACKNOWLEDGED -> ConnectedGreen
     LocalDeliveryStatus.RESOLVED -> ConnectedGreen
@@ -153,16 +155,11 @@ fun colorForLocalStatus(status: LocalDeliveryStatus): Color = when (status) {
 
 fun colorForCloudStatus(status: CloudSyncStatus): Color = when (status) {
     CloudSyncStatus.PENDING -> WarningAmber
-    CloudSyncStatus.SYNCING -> ResponderSky
+    CloudSyncStatus.SYNCING -> TealPrimary
     CloudSyncStatus.SYNCED_TO_AWS -> ConnectedGreen
     CloudSyncStatus.FAILED -> SosRed
 }
 
-/**
- * Strictly separates Wi-Fi Direct peer readiness from Internet/AWS connectivity
- * so the dashboard never misleads the user into thinking a peer is connected merely
- * because mobile data or a router has internet.
- */
 @Composable
 fun DualConnectivityCard(
     transport: MeshTransportState,
@@ -174,39 +171,39 @@ fun DualConnectivityCard(
     val (p2pColor, p2pTitle, p2pSubtitle) = when {
         transport.isTcpReady -> Triple(
             ConnectedGreen,
-            "Wi-Fi Direct Connected (${transport.tcpConnectedPeers.size} peer)",
-            "TCP port 8888 active • ${transport.role.name}"
+            "Wi-Fi Direct Linked (${transport.tcpConnectedPeers.size} peer)",
+            "TCP 8888 active • ${transport.role.name}"
         )
         transport.isGroupFormed -> Triple(
             WarningAmber,
-            "P2P Group Formed (${transport.role.name})",
-            "Establishing TCP socket channel on port 8888..."
+            "P2P Group Active (${transport.role.name})",
+            "Opening TCP socket on port 8888..."
         )
         !transport.isWifiAdapterEnabled -> Triple(
             SosRed,
-            "Wi-Fi Adapter Disabled",
-            "Turn Wi-Fi ON for offline peer discovery"
+            "Wi-Fi Disabled",
+            "Enable Wi-Fi for offline SOS relay"
         )
         !transport.hasP2pPermissions -> Triple(
             WarningAmber,
-            "P2P Permission Required",
-            "Grant Nearby Wi-Fi / Location permission"
+            "Permission Needed",
+            "Grant Nearby Wi-Fi permission"
         )
         transport.discoveryStatus == DiscoveryStatus.SCANNING ||
             transport.discoveryStatus == DiscoveryStatus.ACTIVE -> Triple(
-            ResponderSky,
-            "Discovering Nearby Peers...",
-            "${transport.discoveredPeers.size} device(s) seen so far"
+            TealPrimary,
+            "Scanning Nearby Peers...",
+            "${transport.discoveredPeers.size} Wi-Fi Direct • ${transport.blePeers.size} BLE"
         )
         transport.lastError != null -> Triple(
             SosRed,
-            "Wi-Fi Direct Needs Attention",
+            "P2P Attention Needed",
             transport.lastError
         )
         else -> Triple(
             WarningAmber,
-            "Wi-Fi Direct Standby (0 Peers Connected)",
-            "Tap Nearby Devices to discover & link phones"
+            "Offline P2P Ready (0 Linked)",
+            "Tap Nearby to connect phones"
         )
     }
 
@@ -216,17 +213,18 @@ fun DualConnectivityCard(
     ) {
         Card(
             modifier = Modifier
-                .weight(1.25f)
+                .weight(1.2f)
                 .clickable(onClick = onOpenDiagnostics),
-            colors = CardDefaults.cardColors(containerColor = NavySurfaceElevated),
-            border = BorderStroke(1.dp, p2pColor.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(14.dp)
+            colors = CardDefaults.cardColors(containerColor = CardSurface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            border = BorderStroke(1.dp, p2pColor.copy(alpha = 0.45f)),
+            shape = RoundedCornerShape(16.dp)
         ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(10.dp)
+                            .size(9.dp)
                             .clip(CircleShape)
                             .background(p2pColor)
                     )
@@ -237,7 +235,7 @@ fun DualConnectivityCard(
                         tint = p2pColor,
                         modifier = Modifier.size(16.dp)
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(5.dp))
                     Text(
                         text = "OFFLINE P2P",
                         style = MaterialTheme.typography.labelMedium,
@@ -262,16 +260,17 @@ fun DualConnectivityCard(
             }
         }
 
-        val cloudColor = if (isInternetAvailable) ResponderSky else TextSecondary
+        val cloudColor = if (isInternetAvailable) TealPrimary else TextSecondary
         Card(
             modifier = Modifier
                 .weight(0.95f)
                 .clickable(onClick = onOpenCloudSync),
-            colors = CardDefaults.cardColors(containerColor = NavySurface),
-            border = BorderStroke(1.dp, NavyBorder),
-            shape = RoundedCornerShape(14.dp)
+            colors = CardDefaults.cardColors(containerColor = CardSurface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            border = BorderStroke(1.dp, CardBorder),
+            shape = RoundedCornerShape(16.dp)
         ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = if (isInternetAvailable) Icons.Default.CloudDone else Icons.Default.CloudOff,
@@ -287,7 +286,7 @@ fun DualConnectivityCard(
                     )
                 }
                 Text(
-                    text = if (isInternetAvailable) "Internet Ready" else "No Internet",
+                    text = if (isInternetAvailable) "Internet Ready" else "Offline Mode",
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary
@@ -296,7 +295,7 @@ fun DualConnectivityCard(
                     text = if (pendingCloudCount > 0) {
                         "$pendingCloudCount queued for sync"
                     } else {
-                        "Queue synced / idle"
+                        "All reports synced"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (pendingCloudCount > 0) WarningAmber else TextSecondary,
@@ -311,17 +310,18 @@ fun DualConnectivityCard(
 fun StatTile(
     label: String,
     value: String,
-    accent: Color = ResponderSky,
+    accent: Color = TealPrimary,
     modifier: Modifier = Modifier
 ) {
     Card(
         modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = NavySurface),
-        border = BorderStroke(1.dp, NavyBorder),
-        shape = RoundedCornerShape(12.dp)
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.dp, CardBorder),
+        shape = RoundedCornerShape(14.dp)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, maxLines = 1)
             Spacer(Modifier.height(4.dp))
             Text(
                 text = value,
@@ -343,16 +343,17 @@ fun SosReportCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = NavySurface),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         border = BorderStroke(
             1.dp,
             if (report.priority >= 4 && report.localStatus != LocalDeliveryStatus.RESOLVED) {
-                SosRed.copy(alpha = 0.55f)
+                SosRed.copy(alpha = 0.45f)
             } else {
-                NavyBorder
+                CardBorder
             }
         ),
-        shape = RoundedCornerShape(14.dp)
+        shape = RoundedCornerShape(16.dp)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -387,21 +388,39 @@ fun SosReportCard(
                 overflow = TextOverflow.Ellipsis
             )
 
+            val relayPath = report.relayPathList()
+            if (relayPath.size > 1 || report.forwardedThroughRelay) {
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    color = SubtleSurface,
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, tint = TealPrimary, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Relay: ${relayPath.joinToString(" → ")} (${report.reachedDevicesList().size.coerceAtLeast(1)} reached)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TealPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val relayNote = buildString {
-                    append(report.senderName ?: report.originDeviceId)
-                    append(" • ")
-                    append("${report.peopleCount} affected")
-                    if (report.injuredCount > 0) append(" (${report.injuredCount} injured)")
-                    if (report.hopCount > 0) append(" • Hop ${report.hopCount}")
-                }
                 Text(
-                    text = relayNote,
+                    text = "${report.senderName ?: report.originDeviceId} • ${report.peopleCount} affected" +
+                        if (report.injuredCount > 0) " (${report.injuredCount} injured)" else "",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     modifier = Modifier.weight(1f),
@@ -424,18 +443,18 @@ fun SosReportCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 StatusPill(
-                    text = "P2P: ${report.localStatus.displayLabel}",
+                    text = report.localStatus.displayLabel,
                     color = colorForLocalStatus(report.localStatus)
                 )
+                if (report.forwardedThroughRelay || report.forwardedToCount > 0) {
+                    StatusPill(text = "Forwarded via Relay", color = TealPrimary)
+                }
                 StatusPill(
-                    text = "AWS: ${report.cloudStatus.displayLabel}",
+                    text = report.cloudStatus.displayLabel,
                     color = colorForCloudStatus(report.cloudStatus)
                 )
                 if (report.ackStatus != AckStatus.NONE) {
-                    StatusPill(
-                        text = report.ackStatus.name,
-                        color = ConnectedGreen
-                    )
+                    StatusPill(text = report.ackStatus.name, color = ConnectedGreen)
                 }
             }
         }
@@ -448,6 +467,7 @@ fun SectionTitle(title: String, modifier: Modifier = Modifier) {
         text = title,
         style = MaterialTheme.typography.titleMedium,
         color = TextPrimary,
+        fontWeight = FontWeight.Bold,
         modifier = modifier.padding(vertical = 4.dp)
     )
 }
@@ -459,9 +479,10 @@ fun EmptyPlaceholder(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = NavySurface),
-        border = BorderStroke(1.dp, NavyBorder),
-        shape = RoundedCornerShape(14.dp)
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, CardBorder),
+        shape = RoundedCornerShape(16.dp)
     ) {
         Column(
             modifier = Modifier
@@ -472,7 +493,7 @@ fun EmptyPlaceholder(
             Icon(
                 imageVector = Icons.Default.WifiTethering,
                 contentDescription = null,
-                tint = TextSecondary,
+                tint = TealPrimary,
                 modifier = Modifier.size(36.dp)
             )
             Spacer(Modifier.height(10.dp))

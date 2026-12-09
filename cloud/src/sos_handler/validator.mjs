@@ -81,8 +81,8 @@ export function validatePayload(raw) {
   if (typeof raw.ts !== 'number' || !Number.isFinite(raw.ts) || raw.ts <= 0) {
     errors.push('ts must be a positive epoch timestamp in milliseconds');
   }
-  if (raw.ttl !== undefined && (!Number.isInteger(raw.ttl) || raw.ttl < 0 || raw.ttl > 5)) {
-    errors.push('ttl must be an integer between 0 and 5');
+  if (raw.ttl !== undefined && (!Number.isInteger(raw.ttl) || raw.ttl < 0 || raw.ttl > 6)) {
+    errors.push('ttl must be an integer between 0 and 6');
   }
 
   if (raw.type === 'SOS') {
@@ -112,6 +112,19 @@ export function validatePayload(raw) {
       ? raw.ackStatus
       : 'NONE';
 
+    const relayPath = Array.isArray(raw.relayPath)
+      ? raw.relayPath.filter((x) => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim().slice(0, 64)).slice(0, 16)
+      : null;
+
+    const reachedDevices = Array.isArray(raw.reachedDevices)
+      ? raw.reachedDevices.filter((x) => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim().slice(0, 64)).slice(0, 32)
+      : null;
+
+    const attachmentKey = isNonEmptyString(raw.attachmentKey, 256) ? raw.attachmentKey.trim() : null;
+    const expiresAt = typeof raw.expiresAt === 'number' && Number.isFinite(raw.expiresAt) && raw.expiresAt > 0
+      ? Math.trunc(raw.expiresAt)
+      : null;
+
     return {
       ok: true,
       value: {
@@ -121,7 +134,7 @@ export function validatePayload(raw) {
         origin: raw.origin.trim(),
         name: raw.name ? raw.name.trim() : null,
         ts: Math.trunc(raw.ts),
-        ttl: raw.ttl ?? 3,
+        ttl: raw.ttl ?? 4,
         prio,
         cat: raw.cat,
         people,
@@ -129,6 +142,10 @@ export function validatePayload(raw) {
         text: raw.text.trim(),
         loc,
         ackStatus: normalizedAck,
+        expiresAt,
+        relayPath,
+        reachedDevices,
+        attachmentKey,
       },
     };
   }

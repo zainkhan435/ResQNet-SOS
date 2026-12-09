@@ -1,30 +1,36 @@
 package com.resqnet.app.ui.theme
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 
-private val DarkEmergencyColorScheme = darkColorScheme(
-    primary = ResponderSky,
-    onPrimary = NavyBackground,
+private val HealthcareEmergencyColorScheme = lightColorScheme(
+    primary = TealPrimary,
+    onPrimary = Color.White,
+    primaryContainer = TealSoft,
+    onPrimaryContainer = Color(0xFF0F766E),
     secondary = ConnectedGreen,
-    onSecondary = NavyBackground,
+    onSecondary = Color.White,
+    secondaryContainer = GreenSoft,
     tertiary = WarningAmber,
+    tertiaryContainer = AmberSoft,
     error = SosRed,
-    onError = TextPrimary,
-    background = NavyBackground,
+    onError = Color.White,
+    errorContainer = SosRedSoft,
+    background = AppBackground,
     onBackground = TextPrimary,
-    surface = NavySurface,
+    surface = CardSurface,
     onSurface = TextPrimary,
-    surfaceVariant = NavySurfaceElevated,
+    surfaceVariant = SubtleSurface,
     onSurfaceVariant = TextSecondary,
-    outline = NavyBorder
+    outline = CardBorder
 )
 
 @Composable
 fun ResQNetTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = DarkEmergencyColorScheme,
+        colorScheme = HealthcareEmergencyColorScheme,
         typography = ResQNetTypography,
         content = content
     )

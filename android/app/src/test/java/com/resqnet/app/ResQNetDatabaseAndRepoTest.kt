@@ -160,7 +160,7 @@ class ResQNetDatabaseAndRepoTest {
             type = MessageType.SOS.name,
             origin = "citizen-x",
             name = "Citizen X",
-            ts = 1765301400000L,
+            ts = System.currentTimeMillis(),
             ttl = 2,
             prio = 5,
             cat = "MEDICAL",
@@ -193,6 +193,24 @@ class ResQNetDatabaseAndRepoTest {
         val zeroTtl = inboundSos.copy(id = "sos-ttl-zero", ttl = 0)
         repo.onInboundProtocolMessage(zeroTtl, fromSocketId = "sock-1", fromIp = "192.168.49.2")
         assertEquals(0, repo.getMessagesForSync(listOf("sos-ttl-zero")).size)
+    }
+
+    @Test
+    fun `expired SOS messages are ignored on inbound and never forwarded`() = runBlocking {
+        val expiredSos = ProtocolMessage(
+            id = "sos-expired-1",
+            type = MessageType.SOS.name,
+            origin = "citizen-old",
+            ts = 1700000000000L,
+            ttl = 3,
+            cat = "MEDICAL",
+            people = 1,
+            injured = 0,
+            text = "Expired message",
+            expiresAt = System.currentTimeMillis() - 60_000L
+        )
+        repo.onInboundProtocolMessage(expiredSos, fromSocketId = "sock-1", fromIp = "192.168.49.2")
+        assertEquals(null, db.sosDao().getById("sos-expired-1"))
     }
 
     @Test
@@ -302,7 +320,7 @@ class ResQNetDatabaseAndRepoTest {
         v1Helper.writableDatabase.close()
 
         val migrated = Room.databaseBuilder(context, ResQNetDatabase::class.java, dbName)
-            .addMigrations(ResQNetDatabase.MIGRATION_1_2)
+            .addMigrations(ResQNetDatabase.MIGRATION_1_2, ResQNetDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
 
@@ -310,6 +328,7 @@ class ResQNetDatabaseAndRepoTest {
         assertEquals(LocalDeliveryStatus.SENDING, row.localStatus)
         assertEquals(CloudSyncStatus.SYNCED_TO_AWS, row.cloudStatus)
         assertEquals(0, row.hopCount)
+        assertEquals(1765301400000L + 86400000L, row.expiresAtMs)
         migrated.close()
         context.deleteDatabase(dbName)
         Unit

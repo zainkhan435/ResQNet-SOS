@@ -281,6 +281,11 @@ function sanitizeReport(item) {
     ackBy: item.ackBy ?? null,
     ackNote: item.ackNote ?? null,
     ackTs: item.ackTs ?? null,
+    relayPath: item.relayPath ?? null,
+    reachedDevices: item.reachedDevices ?? null,
+    attachmentKey: item.attachmentKey ?? null,
+    expiresAt: item.expiresAt ?? null,
+    syncedByEmail: item.syncedByEmail ?? null,
     syncedAt: item.syncedAt,
     updatedAt: item.updatedAt,
   };

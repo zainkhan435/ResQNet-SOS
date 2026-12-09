@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  ResQNet Serverless Emergency SOS Backend (API Gateway, Lambda, DynamoDB, SNS, CloudWatch).
+  ResQNet Serverless Emergency SOS Backend (API Gateway, Lambda, DynamoDB, S3, SNS, Cognito, CloudWatch).
 
 Parameters:
   StageName:
@@ -57,6 +57,69 @@ Resources:
           Projection:
             ProjectionType: ALL
 
+  AttachmentsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${AWS::StackName}-attachments-${AWS::AccountId}-${AWS::Region}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireAttachmentsAfter30Days
+            Status: Enabled
+            ExpirationInDays: 30
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders:
+              - "*"
+            AllowedMethods:
+              - GET
+              - PUT
+            AllowedOrigins:
+              - !Ref AllowedOrigin
+            MaxAge: 3600
+
+  ResQNetUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub "${AWS::StackName}-Users"
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+      Schema:
+        - Name: email
+          Required: true
+          Mutable: true
+        - Name: name
+          Required: false
+          Mutable: true
+
+  ResQNetUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub "${AWS::StackName}-MobileAndWeb"
+      UserPoolId: !Ref ResQNetUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+        - ALLOW_USER_SRP_AUTH
+
   EmergencyAlertsTopic:
     Type: AWS::SNS::Topic
     Properties:
@@ -106,16 +169,21 @@ Resources:
       FunctionName: !Sub "${AWS::StackName}-SosHandler"
       CodeUri: src/sos_handler/
       Handler: index.handler
-      Description: Validates and stores ResQNet v1 SOS and ACK messages idempotently.
+      Description: Validates and stores ResQNet v1 SOS and ACK messages idempotently, plus S3 attachment presigning.
       Environment:
         Variables:
           REPORTS_TABLE_NAME: !Ref ReportsTable
           ALERTS_TOPIC_ARN: !Ref EmergencyAlertsTopic
+          ATTACHMENTS_BUCKET_NAME: !Ref AttachmentsBucket
+          COGNITO_USER_POOL_ID: !Ref ResQNetUserPool
+          COGNITO_CLIENT_ID: !Ref ResQNetUserPoolClient
           ALLOWED_ORIGIN: !Ref AllowedOrigin
           METRIC_NAMESPACE: ResQNet/Cloud
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref ReportsTable
+        - S3CrudPolicy:
+            BucketName: !Ref AttachmentsBucket
         - SNSPublishMessagePolicy:
             TopicName: !GetAtt EmergencyAlertsTopic.TopicName
       Events:
@@ -130,6 +198,12 @@ Resources:
           Properties:
             RestApiId: !Ref ResQNetApi
             Path: /health
+            Method: get
+        ConfigGet:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResQNetApi
+            Path: /config
             Method: get
         SosPost:
           Type: Api
@@ -160,6 +234,22 @@ Resources:
           Properties:
             RestApiId: !Ref ResQNetApi
             Path: /stats
+            Method: get
+            Auth:
+              ApiKeyRequired: true
+        AttachmentPresignPost:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResQNetApi
+            Path: /attachments/presign
+            Method: post
+            Auth:
+              ApiKeyRequired: true
+        AttachmentPresignGet:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResQNetApi
+            Path: /attachments/presign
             Method: get
             Auth:
               ApiKeyRequired: true
@@ -209,7 +299,7 @@ Resources:
               "type": "metric",
               "x": 0, "y": 0, "width": 12, "height": 6,
               "properties": {
-                "title": "SOS Ingestion & Deduplication (Custom EMF Metrics)",
+                "title": "SOS Ingestion, Attachments & Deduplication",
                 "region": "${AWS::Region}",
                 "stat": "Sum",
                 "period": 300,
@@ -218,7 +308,8 @@ Resources:
                   [".", "SosDuplicateIgnored", ".", "."],
                   [".", "AckApplied", ".", "."],
                   [".", "ValidationError", ".", "."],
-                  [".", "SnsPublished", ".", "."]
+                  [".", "SnsPublished", ".", "."],
+                  [".", "AttachmentPresigned", ".", "."]
                 ]
               }
             },
@@ -259,14 +350,23 @@ Outputs:
     Description: Base HTTPS URL of the deployed ResQNet API Gateway stage
     Value: !Sub "https://${ResQNetApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}"
   ApiKeyId:
-    Description: API Gateway API Key ID (retrieve secret value with aws apigateway get-api-key --include-value)
+    Description: API Gateway API Key ID
     Value: !Ref ResQNetApiApiKey
   ReportsTableName:
     Description: DynamoDB table storing ResQNet emergency reports
     Value: !Ref ReportsTable
+  AttachmentsBucketName:
+    Description: S3 bucket for optional encrypted SOS attachments
+    Value: !Ref AttachmentsBucket
   AlertsTopicArn:
     Description: SNS topic ARN for ResQNet emergency notifications
     Value: !Ref EmergencyAlertsTopic
+  CognitoUserPoolId:
+    Description: Cognito User Pool ID for ResQNet responder/citizen accounts
+    Value: !Ref ResQNetUserPool
+  CognitoClientId:
+    Description: Cognito Public App Client ID
+    Value: !Ref ResQNetUserPoolClient
   LambdaFunctionName:
     Description: Lambda function name
     Value: !Ref SosHandlerFunction

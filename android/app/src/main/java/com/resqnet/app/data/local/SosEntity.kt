@@ -44,8 +44,22 @@ data class SosEntity(
     val hopCount: Int = 0,
     val forwardedFrom: String? = null,
     val forwardedToCount: Int = 0,
-    val deliveredAtMs: Long? = null
+    val deliveredAtMs: Long? = null,
+    val expiresAtMs: Long = createdAtMs + ProtocolConstants.DEFAULT_EXPIRATION_MS,
+    val relayPathCsv: String = "",
+    val reachedDevicesCsv: String = "",
+    val forwardedThroughRelay: Boolean = false,
+    val localAttachmentUri: String? = null,
+    val s3AttachmentKey: String? = null
 ) {
+    fun relayPathList(): List<String> =
+        relayPathCsv.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+
+    fun reachedDevicesList(): List<String> =
+        reachedDevicesCsv.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs > expiresAtMs
+
     fun toSosProtocolMessage(): ProtocolMessage = ProtocolMessage(
         v = protocolVersion,
         id = id,
@@ -64,7 +78,11 @@ data class SosEntity(
         } else {
             null
         },
-        ackStatus = if (ackStatus == AckStatus.NONE) null else ackStatus.name
+        ackStatus = if (ackStatus == AckStatus.NONE) null else ackStatus.name,
+        expiresAt = expiresAtMs,
+        relayPath = relayPathList().ifEmpty { listOfNotNull(senderName ?: originDeviceId) },
+        reachedDevices = reachedDevicesList().ifEmpty { null },
+        attachmentKey = s3AttachmentKey
     )
 
     fun toAckProtocolMessage(): ProtocolMessage? {
@@ -79,7 +97,13 @@ data class SosEntity(
             ttl = ProtocolConstants.DEFAULT_TTL,
             ref = id,
             ackStatus = ackStatus.name,
-            text = ackNote
+            text = ackNote,
+            expiresAt = expiresAtMs
         )
+    }
+
+    companion object {
+        fun encodeCsv(items: List<String>): String =
+            items.map { it.replace("|", "/").trim() }.filter { it.isNotEmpty() }.distinct().joinToString("|")
     }
 }

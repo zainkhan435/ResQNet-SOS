@@ -66,7 +66,15 @@ data class MeshTransportState(
     val lastError: String? = null,
     val lastFailureCode: Int? = null,
     val foregroundServiceRunning: Boolean = false,
-    val diagnosticLogs: List<String> = emptyList()
+    val diagnosticLogs: List<String> = emptyList(),
+    // Optional BLE discovery telemetry
+    val bleSupported: Boolean = false,
+    val isBluetoothEnabled: Boolean = false,
+    val hasBlePermissions: Boolean = false,
+    val isBleScanning: Boolean = false,
+    val isBleAdvertising: Boolean = false,
+    val blePeers: List<BlePeer> = emptyList(),
+    val bleStatusMessage: String = "BLE standby"
 ) {
     val isTcpReady: Boolean
         get() = tcpConnectedPeers.isNotEmpty()

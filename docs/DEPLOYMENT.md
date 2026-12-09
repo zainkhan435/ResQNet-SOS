@@ -112,6 +112,8 @@ aws cloudformation describe-stacks --stack-name resqnet-cloud
 - **Live Web Operations Dashboard (HTTPS):** `https://83wpayr2oi.execute-api.ap-south-1.amazonaws.com/v1/dashboard`
 - **API Key ID:** `rs8ni6rejb` *(value retrieved via `aws apigateway get-api-key --api-key rs8ni6rejb --include-value` and stored locally in gitignored `android/local.properties`)*
 - **DynamoDB Table:** `resqnet-cloud-Reports`
+- **S3 Attachments Bucket:** `resqnet-cloud-attachments-831140125288-ap-south-1`
+- **Cognito User Pool ID:** `ap-south-1_666XcIxUW` (`ClientId: 6uusj154j480t04qr20lgsl7it`)
 - **Lambda Function:** `resqnet-cloud-SosHandler`
 - **SNS Topic ARN:** `arn:aws:sns:ap-south-1:831140125288:resqnet-cloud-Alerts`
 - **CloudWatch Dashboard:** `resqnet-cloud-Operations`

@@ -1,17 +1,19 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ResQNet — Emergency Operations Cloud Dashboard</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
+
 <body>
   <header class="topbar">
     <div class="brand">
       <div class="pulse-dot" id="statusDot"></div>
       <div>
-        
+
         <h1>ResQNet Cloud Operations Center</h1>
         <p class="subtitle">Offline-to-Cloud Disaster SOS Telemetry &amp; Responder Console</p>
       </div>
@@ -34,10 +36,13 @@
         <div class="actions">
           <button id="connectBtn" class="btn btn-primary">Connect &amp; Fetch Live AWS</button>
           <button id="syntheticModeBtn" class="btn btn-amber">Load Synthetic Demo Data</button>
-          <button id="sendSyntheticLiveBtn" class="btn btn-danger" title="Sends a clearly marked synthetic drill SOS to your connected AWS API">Send Synthetic Drill to Live API</button>
+          <button id="sendSyntheticLiveBtn" class="btn btn-danger"
+            title="Sends a clearly marked synthetic drill SOS to your connected AWS API">Send Synthetic Drill to Live
+            API</button>
         </div>
       </div>
-      <p id="connectionStatus" class="status-text">Enter your deployed API Gateway URL and API Key to query live DynamoDB emergency reports, or load clearly marked synthetic demonstration data.</p>
+      <p id="connectionStatus" class="status-text">Enter your deployed API Gateway URL and API Key to query live
+        DynamoDB emergency reports, or load clearly marked synthetic demonstration data.</p>
     </section>
 
     <section class="kpi-grid">
@@ -118,14 +123,16 @@
               <th>Priority</th>
               <th>Category</th>
               <th>Status</th>
-              <th>Details &amp; Sender</th>
+              <th>Details, Relay Path &amp; Sender</th>
               <th>People / Injured</th>
               <th>Location</th>
               <th>Reported Time (UTC)</th>
             </tr>
           </thead>
           <tbody id="reportsTbody">
-            <tr><td colspan="7" class="empty-cell">No emergency reports loaded yet.</td></tr>
+            <tr>
+              <td colspan="7" class="empty-cell">No emergency reports loaded yet.</td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -134,4 +141,5 @@
 
   <script src="app.js"></script>
 </body>
+
 </html>

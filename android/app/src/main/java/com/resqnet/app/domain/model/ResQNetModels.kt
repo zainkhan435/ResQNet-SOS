@@ -9,8 +9,9 @@ import java.util.UUID
 object ProtocolConstants {
     const val PROTOCOL_VERSION = 1
     const val DEFAULT_TCP_PORT = 8888
-    const val DEFAULT_TTL = 3
-    const val MAX_TTL = 5
+    const val DEFAULT_TTL = 4
+    const val MAX_TTL = 6
+    const val DEFAULT_EXPIRATION_MS = 24L * 60L * 60L * 1000L
     const val MAX_NDJSON_BYTES = 65_536
 }
 
@@ -27,8 +28,8 @@ enum class MessageType {
 
 enum class EmergencyCategory(val label: String, val basePriority: Int) {
     MEDICAL("Medical", 4),
-    FIRE("Fire", 4),
     ACCIDENT("Accident", 4),
+    FIRE("Fire", 4),
     TRAPPED("Trapped", 5),
     OTHER("General Emergency", 2),
     SECURITY("Security Threat", 3),
@@ -37,7 +38,7 @@ enum class EmergencyCategory(val label: String, val basePriority: Int) {
     companion object {
         fun fromWire(value: String?): EmergencyCategory? = entries.firstOrNull { it.name == value }
         fun primaryFormCategories(): List<EmergencyCategory> =
-            listOf(MEDICAL, FIRE, ACCIDENT, TRAPPED, OTHER)
+            listOf(MEDICAL, ACCIDENT, FIRE, TRAPPED, OTHER)
     }
 }
 
@@ -52,21 +53,21 @@ enum class AckStatus {
 }
 
 enum class LocalDeliveryStatus(val rank: Int, val displayLabel: String) {
-    CREATED(0, "CREATED"),
-    QUEUED(1, "QUEUED"),
-    SENDING(2, "SENDING"),
-    DELIVERED_TO_PEER(3, "DELIVERED_TO_PEER"),
-    ACKNOWLEDGED(4, "ACKNOWLEDGED"),
-    RESOLVED(5, "RESOLVED");
+    CREATED(0, "Saved Locally"),
+    QUEUED(1, "Queued"),
+    SENDING(2, "Sent"),
+    DELIVERED_TO_PEER(3, "Delivered to Peer"),
+    ACKNOWLEDGED(4, "Acknowledged"),
+    RESOLVED(5, "Resolved");
 
     fun canAdvanceTo(next: LocalDeliveryStatus): Boolean = next.rank > this.rank
 }
 
 enum class CloudSyncStatus(val displayLabel: String) {
-    PENDING("PENDING"),
-    SYNCING("SYNCING"),
-    SYNCED_TO_AWS("SYNCED_TO_AWS"),
-    FAILED("FAILED")
+    PENDING("Pending AWS Sync"),
+    SYNCING("Syncing to AWS..."),
+    SYNCED_TO_AWS("Synced to AWS"),
+    FAILED("AWS Sync Failed")
 }
 
 enum class UserRole(val displayName: String) {
@@ -103,7 +104,11 @@ data class ProtocolMessage(
     val loc: GeoLocation? = null,
     val ref: String? = null,
     val ackStatus: String? = null,
-    val haveIds: List<String>? = null
+    val haveIds: List<String>? = null,
+    val expiresAt: Long? = null,
+    val relayPath: List<String>? = null,
+    val reachedDevices: List<String>? = null,
+    val attachmentKey: String? = null
 )
 
 object SeverityCalculator {
@@ -217,9 +222,7 @@ object ProtocolCodec {
                 }
             }
 
-            MessageType.HELLO -> {
-                // Minimal identity frame
-            }
+            MessageType.HELLO -> Unit
 
             MessageType.HAVE -> {
                 val ids = msg.haveIds
@@ -232,10 +235,30 @@ object ProtocolCodec {
         return if (errors.isEmpty()) ValidationResult.Valid else ValidationResult.Invalid(errors)
     }
 
-    fun decrementForForward(msg: ProtocolMessage): ProtocolMessage? {
+    fun isExpired(msg: ProtocolMessage, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val exp = msg.expiresAt ?: return false
+        return nowMs > exp
+    }
+
+    fun decrementForForward(
+        msg: ProtocolMessage,
+        relayNodeLabel: String? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): ProtocolMessage? {
         if (msg.ttl <= 0) return null
+        if (isExpired(msg, nowMs)) return null
         val type = MessageType.fromWire(msg.type) ?: return null
         if (type != MessageType.SOS && type != MessageType.ACK) return null
-        return msg.copy(ttl = msg.ttl - 1)
+
+        val currentPath = msg.relayPath.orEmpty()
+        val nextPath = if (!relayNodeLabel.isNullOrBlank() && currentPath.lastOrNull() != relayNodeLabel) {
+            (currentPath + relayNodeLabel).takeLast(16)
+        } else {
+            currentPath.ifEmpty { null }
+        }
+        return msg.copy(
+            ttl = msg.ttl - 1,
+            relayPath = nextPath
+        )
     }
 }

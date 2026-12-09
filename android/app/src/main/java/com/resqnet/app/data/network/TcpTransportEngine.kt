@@ -52,7 +52,8 @@ class TcpTransportEngine(
     private val deviceIdProvider: () -> String,
     private val displayNameProvider: () -> String,
     private val knownIdsProvider: suspend () -> List<String>,
-    private val onHandshakeSyncNeeded: suspend (socketId: String, missingIds: List<String>) -> Unit = { _, _ -> }
+    private val onHandshakeSyncNeeded: suspend (socketId: String, missingIds: List<String>) -> Unit = { _, _ -> },
+    private val onRetryPendingNeeded: suspend () -> Unit = {}
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
@@ -60,12 +61,24 @@ class TcpTransportEngine(
     private var serverJob: Job? = null
     private var serverSocket: ServerSocket? = null
     private var clientConnectJob: Job? = null
+    private var retryLoopJob: Job? = null
 
     private val _status = MutableStateFlow(TcpEngineStatus())
     val status: StateFlow<TcpEngineStatus> = _status.asStateFlow()
 
     private val _inboundPackets = MutableSharedFlow<InboundPacket>(extraBufferCapacity = 128)
     val inboundPackets: SharedFlow<InboundPacket> = _inboundPackets.asSharedFlow()
+
+    init {
+        retryLoopJob = scope.launch {
+            while (isActive) {
+                delay(15_000L)
+                if (sessions.isNotEmpty()) {
+                    runCatching { onRetryPendingNeeded() }
+                }
+            }
+        }
+    }
 
     private class PeerSession(
         val socketId: String,
@@ -176,6 +189,7 @@ class TcpTransportEngine(
     }
 
     fun shutdown() {
+        retryLoopJob?.cancel()
         stopAllConnections()
         scope.cancel()
     }
@@ -218,6 +232,7 @@ class TcpTransportEngine(
 
         session.readerJob = scope.launch {
             sendHandshake(session)
+            runCatching { onRetryPendingNeeded() }
             try {
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
                 while (isActive && !socket.isClosed) {
@@ -326,7 +341,7 @@ class TcpTransportEngine(
                 it.copy(
                     packetsSent = it.packetsSent + sentCount,
                     packetsForwarded = if (isForward) it.packetsForwarded + sentCount else it.packetsForwarded,
-                    lastEvent = "${if (isForward) "Forwarded" else "Sent"} ${message.type} to $sentCount peer(s)"
+                    lastEvent = "${if (isForward) "Relayed" else "Sent"} ${message.type} to $sentCount peer(s)"
                 )
             }
         }

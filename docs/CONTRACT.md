@@ -94,6 +94,10 @@ Every message uses the same versioned envelope (`v = 1`):
 | `ref` | `String?` | `ACK` | Required for `ACK`: must match original `SOS.id`. |
 | `ackStatus` | `String?` | `ACK` | Required for `ACK`: `RESPONDER_ACK` or `RESOLVED`. |
 | `haveIds` | `List<String>?` | `HAVE` | Required for `HAVE`: up to 200 known `SOS`/`ACK` `id` values. |
+| `expiresAt` | `Long?` | Optional | UTC epoch ms expiration (default `ts + 86400000` / 24h); expired messages are not relayed. |
+| `relayPath` | `List<String>?` | Optional | Ordered hop chain (e.g. `["Phone A", "Phone B", "Phone C"]`, max 16 hops). |
+| `reachedDevices` | `List<String>?` | Optional | Device labels confirming delivery receipt (`HAVE` / `ACK`). |
+| `attachmentKey` | `String?` | Optional | Amazon S3 object key of optional photo attachment uploaded when online. |
 
 ---
 

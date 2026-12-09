@@ -16,7 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.resqnet.app.data.network.ResQNetMeshService
 import com.resqnet.app.ui.navigation.ResQNetNavGraph
-import com.resqnet.app.ui.theme.NavyBackground
+import com.resqnet.app.ui.theme.AppBackground
 import com.resqnet.app.ui.theme.ResQNetTheme
 import com.resqnet.app.ui.viewmodel.ResQNetViewModel
 
@@ -40,7 +40,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Scaffold(
-                    containerColor = NavyBackground,
+                    containerColor = AppBackground,
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
                 ) { innerPadding ->
                     Box(

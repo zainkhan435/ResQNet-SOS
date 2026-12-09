@@ -37,7 +37,15 @@ class MeshController(
             messages.forEach { msg ->
                 tcpEngine.sendToSocket(socketId, msg)
             }
+        },
+        onRetryPendingNeeded = {
+            repositoryProvider().retryPendingOutboundOverTcp()
         }
+    )
+
+    val bleManager: BleDiscoveryManager = BleDiscoveryManager(
+        context = appContext,
+        callsignProvider = { preferences.settings.value.displayName }
     )
 
     val wifiDirectManager: WifiDirectManager = WifiDirectManager(
@@ -68,17 +76,20 @@ class MeshController(
     fun initialize() {
         if (initialized) {
             wifiDirectManager.refreshEnvironmentState()
+            bleManager.refreshState()
             return
         }
         initialized = true
         wifiDirectManager.initialize()
+        bleManager.refreshState()
 
         scope.launch {
             combine(
                 wifiDirectManager.snapshot,
                 tcpEngine.status,
+                bleManager.snapshot,
                 _foregroundRunning
-            ) { p2p, tcp, fgRunning ->
+            ) { p2p, tcp, ble, fgRunning ->
                 MeshTransportState(
                     isWifiAdapterEnabled = p2p.isWifiAdapterEnabled,
                     isWifiP2pEnabled = p2p.isP2pEnabled,
@@ -113,7 +124,14 @@ class MeshController(
                     lastError = p2p.lastError ?: tcp.lastError,
                     lastFailureCode = p2p.lastFailureCode,
                     foregroundServiceRunning = fgRunning,
-                    diagnosticLogs = p2p.diagnosticLogs
+                    diagnosticLogs = p2p.diagnosticLogs,
+                    bleSupported = ble.bleSupported,
+                    isBluetoothEnabled = ble.isBluetoothEnabled,
+                    hasBlePermissions = ble.hasBlePermissions,
+                    isBleScanning = ble.isScanning,
+                    isBleAdvertising = ble.isAdvertising,
+                    blePeers = ble.peers,
+                    bleStatusMessage = ble.statusMessage
                 )
             }.collect { merged ->
                 _transportState.value = merged
@@ -138,19 +156,29 @@ class MeshController(
     fun refreshEnvironmentState() {
         initialize()
         wifiDirectManager.refreshEnvironmentState()
+        bleManager.refreshState()
     }
 
     override fun discoverPeers() {
         initialize()
         wifiDirectManager.discoverPeers()
+        if (preferences.settings.value.bleDiscoveryEnabled) {
+            bleManager.startDiscoveryAndBeacon()
+        }
     }
 
     override fun refreshPeers() {
         initialize()
         wifiDirectManager.refreshPeers()
+        if (preferences.settings.value.bleDiscoveryEnabled) {
+            bleManager.startDiscoveryAndBeacon()
+        }
     }
 
-    override fun stopDiscovery() = wifiDirectManager.stopDiscovery()
+    override fun stopDiscovery() {
+        wifiDirectManager.stopDiscovery()
+        bleManager.stopAll()
+    }
 
     override fun connectToPeer(address: String, preferGroupOwner: Boolean) {
         initialize()

@@ -175,6 +175,12 @@ function render() {
         ? `<a class="map-link" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/?mlat=${r.loc.lat}&mlon=${r.loc.lng}#map=16/${r.loc.lat}/${r.loc.lng}">${r.loc.lat.toFixed(4)}, ${r.loc.lng.toFixed(4)}</a>`
         : '<span class="muted">Unavailable</span>';
       const timeIso = new Date(r.ts).toISOString().replace('T', ' ').slice(0, 19);
+      const relayText = Array.isArray(r.relayPath) && r.relayPath.length > 0
+        ? `<div class="muted">Relay: ${r.relayPath.map(escapeHtml).join(' &rarr; ')}</div>`
+        : '';
+      const attachText = r.attachmentKey
+        ? `<div class="muted">S3 Attachment: <code>${escapeHtml(r.attachmentKey)}</code></div>`
+        : '';
       return `
         <tr>
           <td><span class="pill pill-p${prio}">P${prio}</span></td>
@@ -183,6 +189,8 @@ function render() {
           <td>
             <div>${escapeHtml(r.text)}</div>
             <div class="muted">${escapeHtml(r.name || r.origin)} &middot; <code>${escapeHtml(r.id.slice(0, 12))}</code></div>
+            ${relayText}
+            ${attachText}
           </td>
           <td>${Number(r.people) || 1} total / <strong>${Number(r.injured) || 0} injured</strong></td>
           <td>${locHtml}</td>

@@ -10,7 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [SosEntity::class, PeerEventEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -30,6 +30,18 @@ abstract class ResQNetDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sos_reports ADD COLUMN expiresAtMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE sos_reports SET expiresAtMs = createdAtMs + 86400000 WHERE expiresAtMs = 0")
+                db.execSQL("ALTER TABLE sos_reports ADD COLUMN relayPathCsv TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE sos_reports ADD COLUMN reachedDevicesCsv TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE sos_reports ADD COLUMN forwardedThroughRelay INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sos_reports ADD COLUMN localAttachmentUri TEXT")
+                db.execSQL("ALTER TABLE sos_reports ADD COLUMN s3AttachmentKey TEXT")
+            }
+        }
+
         @Volatile
         private var instance: ResQNetDatabase? = null
 
@@ -40,7 +52,7 @@ abstract class ResQNetDatabase : RoomDatabase() {
                     ResQNetDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

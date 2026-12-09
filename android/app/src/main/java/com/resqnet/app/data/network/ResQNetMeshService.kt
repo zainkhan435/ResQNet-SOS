@@ -60,7 +60,9 @@ class ResQNetMeshService : Service() {
 
         serviceScope.launch {
             repo.incomingSosAlerts.collect { sos ->
-                showEmergencyAlertNotification(sos)
+                if (app.container.preferences.settings.value.notificationsEnabled) {
+                    showEmergencyAlertNotification(sos)
+                }
             }
         }
     }

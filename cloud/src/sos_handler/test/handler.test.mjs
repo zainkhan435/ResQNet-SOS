@@ -76,7 +76,11 @@ function createMockEnv() {
     logFn: () => {},
   });
 
-  const handler = createHandler(() => store);
+  const handler = createHandler(() => ({
+    store,
+    presignUpload: async (key) => `https://s3.mock/${key}?upload=1`,
+    presignDownload: async (key) => `https://s3.mock/${key}?download=1`,
+  }));
   return { handler, items, snsMessages, metrics };
 }
 
@@ -257,4 +261,32 @@ test('GET /health returns 200 and invalid JSON returns 400', async () => {
   assert.equal(dash.statusCode, 200);
   assert.match(dash.headers['Content-Type'], /text\/html/);
   assert.match(dash.body, /ResQNet Cloud Operations Center/);
+
+  const cfg = await handler({ httpMethod: 'GET', path: '/config' });
+  assert.equal(cfg.statusCode, 200);
+  assert.equal(JSON.parse(cfg.body).ok, true);
+
+  const presignPut = await handler({
+    httpMethod: 'POST',
+    path: '/attachments/presign',
+    body: JSON.stringify({ sosId: 'sos-001', contentType: 'image/jpeg' }),
+  });
+  assert.equal(presignPut.statusCode, 200);
+  const putBody = JSON.parse(presignPut.body);
+  assert.match(putBody.objectKey, /^attachments\/sos-001-/);
+
+  const relayRes = await handler({
+    httpMethod: 'POST',
+    path: '/sos',
+    body: JSON.stringify({
+      ...validSos,
+      id: 'sos-relay-1',
+      relayPath: ['Phone A', 'Phone B', 'Phone C'],
+      reachedDevices: ['Phone B', 'Phone C'],
+      attachmentKey: putBody.objectKey,
+    }),
+  });
+  assert.equal(relayRes.statusCode, 201);
+  const detail = await handler({ httpMethod: 'GET', path: '/sos/sos-relay-1', pathParameters: { id: 'sos-relay-1' } });
+  assert.deepEqual(JSON.parse(detail.body).item.relayPath, ['Phone A', 'Phone B', 'Phone C']);
 });

@@ -30,13 +30,13 @@ Citizens can broadcast structured, severity-scored **SOS alerts** directly to ne
 
 ## Key Features
 
-- **100% Offline SOS & ACK Exchange:** Uses `WifiP2pManager` (`MeshController` + `ResQNetMeshService` foreground service) + persistent NDJSON TCP sockets on port `8888`.
+- **100% Offline SOS & Multi-Hop A → B → C Relay:** Uses `WifiP2pManager` (`MeshController` + `ResQNetMeshService`) + persistent NDJSON TCP sockets on port `8888`, optional BLE discovery radar (`BleDiscoveryManager`), TTL/expiration bounds, and UUID deduplication.
 - **Dual Independent Lifecycles:**
-  - Local Peer Delivery: `CREATED → QUEUED → SENDING → DELIVERED_TO_PEER → ACKNOWLEDGED → RESOLVED`
+  - Local Peer Delivery: `CREATED → QUEUED → SENDING → DELIVERED_TO_PEER → ACKNOWLEDGED → RESOLVED` (plus `forwardedThroughRelay`, `relayPath`, `reachedDevices`)
   - Cloud Sync: `PENDING → SYNCING → SYNCED_TO_AWS / FAILED`
-- **Unified Versioned Protocol (`v=1`):** Supports `SOS`, `ACK`, `HELLO`, and `HAVE` delta-inventory messages, unique UUID deduplication, and `TTL`-bounded store-and-forward relay.
-- **Professional 16-Screen Compose Material 3 UI:** Dark-navy emergency operations theme with Citizen and Responder roles, live Wi-Fi Direct discovery & system connectivity checks, **Connectivity Diagnostics** screen, priority-sorted Responder dashboard, and Cloud Sync console.
-- **Serverless AWS Cloud Backend:** API Gateway REST API (`x-api-key`), Lambda validation & idempotency, DynamoDB (`PAY_PER_REQUEST`), SNS verified test notifications, CloudWatch alarms & dashboard, plus a web Operations Dashboard.
+- **Unified Versioned Protocol (`v=1`):** Supports `SOS`, `ACK`, `HELLO`, and `HAVE` delta-inventory & receipt propagation.
+- **Clean White & Teal Healthcare UI:** Light background (`#F4F7F9`), crisp white cards, teal actions (`#0D9488`), red emergency SOS CTA, 4-tab bottom navigation (`Home`, `Nearby`, `History`, `Profile`), Location Confirmation screen, and Emergency Tracking screen.
+- **7-Service Serverless AWS Backend:** API Gateway, Lambda, DynamoDB, S3 (optional encrypted attachments), SNS, Cognito (optional account auth), and CloudWatch, plus a live HTTPS Cloud Operations Dashboard.
 
 ---
 

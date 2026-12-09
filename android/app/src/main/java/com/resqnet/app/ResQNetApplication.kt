@@ -6,6 +6,7 @@ import com.resqnet.app.data.local.ResQNetDatabase
 import com.resqnet.app.data.network.MeshController
 import com.resqnet.app.data.remote.CloudApiClient
 import com.resqnet.app.data.remote.CloudSyncWorker
+import com.resqnet.app.data.remote.CognitoAuthClient
 import com.resqnet.app.data.remote.ConnectivityObserver
 import com.resqnet.app.data.repository.ResQNetRepository
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +20,7 @@ class AppContainer(private val application: Application) {
     val preferences = AppPreferences(application)
     val database = ResQNetDatabase.getInstance(application)
     val cloudApiClient = CloudApiClient()
+    val cognitoAuthClient = CognitoAuthClient()
     val connectivityObserver = ConnectivityObserver(application)
 
     lateinit var repository: ResQNetRepository

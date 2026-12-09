@@ -26,6 +26,7 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
     private val container = (application as ResQNetApplication).container
     private val repo = container.repository
     private val prefs = container.preferences
+    private val cognito = container.cognitoAuthClient
 
     val settings: StateFlow<UserSettings> = prefs.settings
     val transportState: StateFlow<MeshTransportState> = repo.transportState
@@ -46,6 +47,9 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
     private val _cloudHealthMessage = MutableStateFlow<String?>(null)
     val cloudHealthMessage: StateFlow<String?> = _cloudHealthMessage.asStateFlow()
 
+    private val _authStatusMessage = MutableStateFlow<String?>(null)
+    val authStatusMessage: StateFlow<String?> = _authStatusMessage.asStateFlow()
+
     private val _isSyncingNow = MutableStateFlow(false)
     val isSyncingNow: StateFlow<Boolean> = _isSyncingNow.asStateFlow()
 
@@ -64,11 +68,49 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
         autoForward: Boolean,
         ttl: Int,
         autoCloudSync: Boolean,
+        bleEnabled: Boolean,
+        notificationsEnabled: Boolean,
         cloudApiUrl: String,
         cloudApiKey: String
     ) {
-        prefs.updateProfileAndMesh(displayName, autoForward, ttl, autoCloudSync)
+        prefs.updateProfileAndMesh(
+            displayName = displayName,
+            autoForward = autoForward,
+            ttl = ttl,
+            autoCloudSync = autoCloudSync,
+            bleEnabled = bleEnabled,
+            notificationsEnabled = notificationsEnabled
+        )
         prefs.updateCloudCredentials(cloudApiUrl, cloudApiKey)
+    }
+
+    fun toggleRelayParticipation(enabled: Boolean) {
+        val cur = settings.value
+        prefs.updateProfileAndMesh(
+            displayName = cur.displayName,
+            autoForward = enabled,
+            ttl = cur.defaultTtl,
+            autoCloudSync = cur.autoCloudSyncEnabled,
+            bleEnabled = cur.bleDiscoveryEnabled,
+            notificationsEnabled = cur.notificationsEnabled
+        )
+    }
+
+    fun toggleBleDiscovery(enabled: Boolean) {
+        val cur = settings.value
+        prefs.updateProfileAndMesh(
+            displayName = cur.displayName,
+            autoForward = cur.autoForwardEnabled,
+            ttl = cur.defaultTtl,
+            autoCloudSync = cur.autoCloudSyncEnabled,
+            bleEnabled = enabled,
+            notificationsEnabled = cur.notificationsEnabled
+        )
+        if (!enabled) {
+            container.meshController.bleManager.stopAll()
+        } else {
+            container.meshController.bleManager.startDiscoveryAndBeacon()
+        }
     }
 
     fun captureCurrentLocation(): GeoLocation? =
@@ -82,6 +124,7 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
         priorityOverride: Int?,
         includeLocation: Boolean,
         manualLocation: GeoLocation?,
+        localAttachmentUri: String?,
         onCreated: (String) -> Unit
     ) {
         viewModelScope.launch {
@@ -96,7 +139,8 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
                 peopleCount = peopleCount,
                 injuredCount = injuredCount,
                 location = resolvedLoc,
-                priorityOverride = priorityOverride
+                priorityOverride = priorityOverride,
+                localAttachmentUri = localAttachmentUri
             )
             onCreated(created.id)
         }
@@ -142,6 +186,67 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
                 onFailure = { "Health check failed: ${it.message}" }
             )
         }
+    }
+
+    private suspend fun ensureCognitoConfig(): Pair<String, String>? {
+        val cur = settings.value
+        if (cur.cognitoClientId.isNotBlank() && cur.cognitoRegion.isNotBlank()) {
+            return cur.cognitoRegion to cur.cognitoClientId
+        }
+        val cfgRes = cognito.fetchPublicConfig(cur.cloudApiUrl)
+        val cfg = cfgRes.getOrElse {
+            _authStatusMessage.value = "Could not load Cognito config: ${it.message}"
+            return null
+        }
+        if (cfg.cognitoClientId.isBlank()) {
+            _authStatusMessage.value = "Cognito User Pool not configured on backend yet"
+            return null
+        }
+        prefs.updateCognitoConfig(cfg.region, cfg.cognitoUserPoolId, cfg.cognitoClientId)
+        return cfg.region to cfg.cognitoClientId
+    }
+
+    fun signUpCognito(email: String, password: String) {
+        viewModelScope.launch {
+            val (region, clientId) = ensureCognitoConfig() ?: return@launch
+            val res = cognito.signUp(region, clientId, email, password, settings.value.displayName)
+            _authStatusMessage.value = res.fold(
+                onSuccess = { it },
+                onFailure = { "Sign up failed: ${it.message}" }
+            )
+        }
+    }
+
+    fun confirmCognito(email: String, code: String) {
+        viewModelScope.launch {
+            val (region, clientId) = ensureCognitoConfig() ?: return@launch
+            val res = cognito.confirmSignUp(region, clientId, email, code)
+            _authStatusMessage.value = res.fold(
+                onSuccess = { it },
+                onFailure = { "Confirmation failed: ${it.message}" }
+            )
+        }
+    }
+
+    fun signInCognito(email: String, password: String) {
+        viewModelScope.launch {
+            val (region, clientId) = ensureCognitoConfig() ?: return@launch
+            val res = cognito.signIn(region, clientId, email, password)
+            res.fold(
+                onSuccess = { idToken ->
+                    prefs.saveCognitoSession(email, idToken)
+                    _authStatusMessage.value = "Signed in as ${email.trim()}"
+                },
+                onFailure = { err ->
+                    _authStatusMessage.value = "Sign in failed: ${err.message}"
+                }
+            )
+        }
+    }
+
+    fun signOutCognito() {
+        prefs.clearCognitoSession()
+        _authStatusMessage.value = "Signed out (offline SOS remains active)"
     }
 
     fun createSyntheticDrill() {

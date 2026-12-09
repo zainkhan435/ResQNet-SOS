@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { SNSClient } from '@aws-sdk/client-sns';
+import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { validatePayload, PROTOCOL_VERSION } from './validator.mjs';
 import { createSosStore } from './store.mjs';
 import { emitMetric, logEvent } from './metrics.mjs';
@@ -29,16 +31,32 @@ function loadDashboardHtml() {
   return cachedDashboardHtml;
 }
 
-let cachedStore = null;
+function extractCognitoEmail(headers = {}) {
+  const auth = headers.Authorization || headers.authorization;
+  if (!auth || !auth.startsWith('Bearer ')) return null;
+  const token = auth.slice(7).trim();
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const payloadJson = Buffer.from(parts[1], 'base64url').toString('utf8');
+    const claims = JSON.parse(payloadJson);
+    return typeof claims.email === 'string' ? claims.email : (typeof claims['cognito:username'] === 'string' ? claims['cognito:username'] : null);
+  } catch {
+    return null;
+  }
+}
 
-function getDefaultStore() {
-  if (!cachedStore) {
+let cachedDeps = null;
+
+function getDefaultDeps() {
+  if (!cachedDeps) {
     const ddb = new DynamoDBClient({});
     const docClient = DynamoDBDocumentClient.from(ddb, {
       marshallOptions: { removeUndefinedValues: true },
     });
     const snsClient = new SNSClient({});
-    cachedStore = createSosStore({
+    const s3Client = new S3Client({});
+    const store = createSosStore({
       docClient,
       snsClient,
       tableName: process.env.REPORTS_TABLE_NAME,
@@ -46,8 +64,27 @@ function getDefaultStore() {
       emitMetricFn: emitMetric,
       logFn: logEvent,
     });
+    cachedDeps = {
+      store,
+      presignUpload: async (key, contentType) => {
+        const bucket = process.env.ATTACHMENTS_BUCKET_NAME;
+        if (!bucket) throw new Error('ATTACHMENTS_BUCKET_NAME not configured');
+        const cmd = new PutObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          ContentType: contentType || 'application/octet-stream',
+        });
+        return getSignedUrl(s3Client, cmd, { expiresIn: 300 });
+      },
+      presignDownload: async (key) => {
+        const bucket = process.env.ATTACHMENTS_BUCKET_NAME;
+        if (!bucket) throw new Error('ATTACHMENTS_BUCKET_NAME not configured');
+        const cmd = new GetObjectCommand({ Bucket: bucket, Key: key });
+        return getSignedUrl(s3Client, cmd, { expiresIn: 900 });
+      },
+    };
   }
-  return cachedStore;
+  return cachedDeps;
 }
 
 function corsHeaders() {
@@ -68,18 +105,18 @@ function response(statusCode, body) {
   };
 }
 
-export function createHandler(storeFactory = getDefaultStore) {
+export function createHandler(depsFactory = getDefaultDeps) {
   return async function handler(event) {
     const method = (event.httpMethod || event.requestContext?.http?.method || 'GET').toUpperCase();
     const rawPath = event.resource || event.path || '/';
-    const path = rawPath.replace(/^\/v\d+(?=\/)/, '');
+    const pathName = rawPath.replace(/^\/v\d+(?=\/)/, '');
 
     if (method === 'OPTIONS') {
       return response(204, {});
     }
 
     try {
-      if (method === 'GET' && path === '/dashboard') {
+      if (method === 'GET' && pathName === '/dashboard') {
         const html = loadDashboardHtml();
         if (!html) {
           return response(404, { ok: false, error: 'DASHBOARD_NOT_BUNDLED' });
@@ -94,7 +131,7 @@ export function createHandler(storeFactory = getDefaultStore) {
         };
       }
 
-      if (method === 'GET' && path === '/health') {
+      if (method === 'GET' && pathName === '/health') {
         return response(200, {
           ok: true,
           service: 'resqnet-cloud',
@@ -103,9 +140,43 @@ export function createHandler(storeFactory = getDefaultStore) {
         });
       }
 
-      const store = storeFactory();
+      if (method === 'GET' && pathName === '/config') {
+        return response(200, {
+          ok: true,
+          region: process.env.AWS_REGION || 'ap-south-1',
+          cognitoUserPoolId: process.env.COGNITO_USER_POOL_ID || '',
+          cognitoClientId: process.env.COGNITO_CLIENT_ID || '',
+          attachmentsEnabled: Boolean(process.env.ATTACHMENTS_BUCKET_NAME),
+        });
+      }
 
-      if (method === 'POST' && path === '/sos') {
+      const deps = depsFactory();
+      const store = deps.store || deps;
+
+      if (method === 'POST' && pathName === '/attachments/presign') {
+        const body = typeof event.body === 'string' ? JSON.parse(event.body || '{}') : (event.body || {});
+        const sosId = String(body.sosId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+        const contentType = String(body.contentType || 'image/jpeg').slice(0, 64);
+        if (!sosId) {
+          return response(400, { ok: false, error: 'MISSING_SOS_ID' });
+        }
+        const ext = contentType.includes('png') ? 'png' : 'jpg';
+        const objectKey = `attachments/${sosId}-${Date.now()}.${ext}`;
+        const uploadUrl = await deps.presignUpload(objectKey, contentType);
+        emitMetric('AttachmentPresigned', 1, { sosId });
+        return response(200, { ok: true, objectKey, uploadUrl, expiresInSeconds: 300 });
+      }
+
+      if (method === 'GET' && pathName === '/attachments/presign') {
+        const key = String(event.queryStringParameters?.key || '').trim();
+        if (!key.startsWith('attachments/') || key.includes('..')) {
+          return response(400, { ok: false, error: 'INVALID_ATTACHMENT_KEY' });
+        }
+        const downloadUrl = await deps.presignDownload(key);
+        return response(200, { ok: true, objectKey: key, downloadUrl, expiresInSeconds: 900 });
+      }
+
+      if (method === 'POST' && pathName === '/sos') {
         let parsed;
         try {
           parsed = typeof event.body === 'string' ? JSON.parse(event.body || '{}') : (event.body || {});
@@ -130,13 +201,17 @@ export function createHandler(storeFactory = getDefaultStore) {
         }
 
         const msg = validation.value;
+        const cognitoEmail = extractCognitoEmail(event.headers);
+        if (cognitoEmail && msg.type === 'SOS') {
+          msg.syncedByEmail = cognitoEmail;
+        }
         const result = msg.type === 'SOS'
           ? await store.ingestSos(msg)
           : await store.applyAck(msg);
         return response(result.statusCode, result.body);
       }
 
-      if (method === 'GET' && path === '/sos') {
+      if (method === 'GET' && pathName === '/sos') {
         const qs = event.queryStringParameters || {};
         const data = await store.listSos({
           cat: qs.cat,
@@ -146,8 +221,8 @@ export function createHandler(storeFactory = getDefaultStore) {
         return response(200, data);
       }
 
-      if (method === 'GET' && (path === '/sos/{id}' || path.startsWith('/sos/'))) {
-        const id = event.pathParameters?.id || decodeURIComponent(path.slice('/sos/'.length));
+      if (method === 'GET' && (pathName === '/sos/{id}' || pathName.startsWith('/sos/'))) {
+        const id = event.pathParameters?.id || decodeURIComponent(pathName.slice('/sos/'.length));
         if (!id) {
           return response(400, { ok: false, error: 'MISSING_ID' });
         }
@@ -158,12 +233,12 @@ export function createHandler(storeFactory = getDefaultStore) {
         return response(200, { ok: true, item });
       }
 
-      if (method === 'GET' && path === '/stats') {
+      if (method === 'GET' && pathName === '/stats') {
         const stats = await store.getStats();
         return response(200, stats);
       }
 
-      return response(404, { ok: false, error: 'ROUTE_NOT_FOUND', method, path });
+      return response(404, { ok: false, error: 'ROUTE_NOT_FOUND', method, path: pathName });
     } catch (err) {
       logEvent('ERROR', 'UNHANDLED_EXCEPTION', { message: err.message });
       return response(500, {

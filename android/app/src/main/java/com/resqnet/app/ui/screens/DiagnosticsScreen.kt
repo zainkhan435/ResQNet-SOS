@@ -47,12 +47,12 @@ import com.resqnet.app.domain.model.CloudSyncStatus
 import com.resqnet.app.ui.components.ResQNetTopBar
 import com.resqnet.app.ui.components.SectionTitle
 import com.resqnet.app.ui.components.StatusPill
+import com.resqnet.app.ui.theme.AppBackground
+import com.resqnet.app.ui.theme.CardBorder
+import com.resqnet.app.ui.theme.CardSurface
 import com.resqnet.app.ui.theme.ConnectedGreen
-import com.resqnet.app.ui.theme.NavyBackground
-import com.resqnet.app.ui.theme.NavyBorder
-import com.resqnet.app.ui.theme.NavySurface
-import com.resqnet.app.ui.theme.ResponderSky
 import com.resqnet.app.ui.theme.SosRed
+import com.resqnet.app.ui.theme.TealPrimary
 import com.resqnet.app.ui.theme.TextPrimary
 import com.resqnet.app.ui.theme.TextSecondary
 import com.resqnet.app.ui.theme.WarningAmber
@@ -98,11 +98,11 @@ fun DiagnosticsScreen(
     val failedCount = reports.count { it.cloudStatus == CloudSyncStatus.FAILED }
 
     Scaffold(
-        containerColor = NavyBackground,
+        containerColor = AppBackground,
         topBar = {
             ResQNetTopBar(
                 title = "Connectivity Diagnostics",
-                subtitle = "Offline Radio, Room DB & AWS Health",
+                subtitle = "Offline Radio, BLE, Room DB v3 & AWS Health",
                 onBack = onBack
             )
         }
@@ -122,6 +122,7 @@ fun DiagnosticsScreen(
                             onRetryDiscovery()
                         },
                         modifier = Modifier.weight(1f),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = TealPrimary),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = null)
@@ -138,20 +139,20 @@ fun DiagnosticsScreen(
                             }
                         },
                         modifier = Modifier.weight(1f),
-                        border = BorderStroke(1.dp, NavyBorder),
+                        border = BorderStroke(1.dp, CardBorder),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(Icons.Default.Security, contentDescription = null)
+                        Icon(Icons.Default.Security, contentDescription = null, tint = TealPrimary)
                         Spacer(Modifier.width(6.dp))
-                        Text("Permissions")
+                        Text("Permissions", color = TealPrimary)
                     }
                 }
             }
 
             item {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = NavySurface),
-                    border = BorderStroke(1.dp, NavyBorder),
+                    colors = CardDefaults.cardColors(containerColor = CardSurface),
+                    border = BorderStroke(1.dp, CardBorder),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -186,20 +187,20 @@ fun DiagnosticsScreen(
                             OutlinedButton(
                                 onClick = { openWifiSettingsPanel(context) },
                                 modifier = Modifier.weight(1f),
-                                border = BorderStroke(1.dp, NavyBorder)
+                                border = BorderStroke(1.dp, CardBorder)
                             ) {
-                                Icon(Icons.Default.Wifi, contentDescription = null)
+                                Icon(Icons.Default.Wifi, contentDescription = null, tint = TealPrimary)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Wi-Fi Settings")
+                                Text("Wi-Fi Settings", color = TealPrimary)
                             }
                             OutlinedButton(
                                 onClick = { openLocationSettings(context) },
                                 modifier = Modifier.weight(1f),
-                                border = BorderStroke(1.dp, NavyBorder)
+                                border = BorderStroke(1.dp, CardBorder)
                             ) {
-                                Icon(Icons.Default.LocationOn, contentDescription = null)
+                                Icon(Icons.Default.LocationOn, contentDescription = null, tint = TealPrimary)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Location Settings")
+                                Text("Location Settings", color = TealPrimary)
                             }
                         }
                     }
@@ -208,12 +209,12 @@ fun DiagnosticsScreen(
 
             item {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = NavySurface),
-                    border = BorderStroke(1.dp, NavyBorder),
+                    colors = CardDefaults.cardColors(containerColor = CardSurface),
+                    border = BorderStroke(1.dp, CardBorder),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionTitle("Wi-Fi Direct, TCP & Database")
+                        SectionTitle("Wi-Fi Direct, BLE, TCP & Database")
                         DiagRow(
                             label = "P2P Channel Initialized",
                             value = if (transport.isP2pChannelInitialized) "READY" else "NOT READY",
@@ -223,15 +224,20 @@ fun DiagnosticsScreen(
                             label = "Discovery Status",
                             value = transport.discoveryStatus.name,
                             color = when (transport.discoveryStatus.name) {
-                                "ACTIVE", "SCANNING" -> ResponderSky
+                                "ACTIVE", "SCANNING" -> TealPrimary
                                 "FAILED" -> SosRed
                                 else -> TextSecondary
                             }
                         )
                         DiagRow(
-                            label = "Discovered Peer Count",
+                            label = "Discovered Wi-Fi Direct Peers",
                             value = "${transport.discoveredPeers.size}",
                             color = if (transport.discoveredPeers.isNotEmpty()) ConnectedGreen else TextPrimary
+                        )
+                        DiagRow(
+                            label = "BLE Radar Beacons",
+                            value = "${transport.blePeers.size} (${if (transport.isBluetoothEnabled) "BT ON" else "BT OFF"})",
+                            color = if (transport.blePeers.isNotEmpty()) ConnectedGreen else TextSecondary
                         )
                         DiagRow(
                             label = "Group Connection Status",
@@ -245,7 +251,7 @@ fun DiagnosticsScreen(
                                 transport.tcpServerListening -> "SERVER LISTENING"
                                 else -> "IDLE"
                             },
-                            color = if (transport.tcpConnectedPeers.isNotEmpty()) ConnectedGreen else ResponderSky
+                            color = if (transport.tcpConnectedPeers.isNotEmpty()) ConnectedGreen else TealPrimary
                         )
                         DiagRow(
                             label = "Foreground Mesh Service",
@@ -253,7 +259,7 @@ fun DiagnosticsScreen(
                             color = if (transport.foregroundServiceRunning) ConnectedGreen else WarningAmber
                         )
                         DiagRow(
-                            label = "Room Database (v2)",
+                            label = "Room Database (v3)",
                             value = "READY (${reports.size} records)",
                             color = ConnectedGreen
                         )

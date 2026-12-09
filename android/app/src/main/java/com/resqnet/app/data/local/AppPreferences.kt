@@ -19,9 +19,18 @@ data class UserSettings(
     val autoForwardEnabled: Boolean,
     val defaultTtl: Int,
     val autoCloudSyncEnabled: Boolean,
+    val bleDiscoveryEnabled: Boolean,
+    val notificationsEnabled: Boolean,
     val cloudApiUrl: String,
-    val cloudApiKey: String
-)
+    val cloudApiKey: String,
+    val cognitoEmail: String = "",
+    val cognitoIdToken: String = "",
+    val cognitoUserPoolId: String = "",
+    val cognitoClientId: String = "",
+    val cognitoRegion: String = ""
+) {
+    val isSignedIn: Boolean get() = cognitoIdToken.isNotBlank()
+}
 
 class AppPreferences(context: Context) {
     private val prefs: SharedPreferences =
@@ -49,10 +58,17 @@ class AppPreferences(context: Context) {
             defaultTtl = prefs.getInt(KEY_TTL, ProtocolConstants.DEFAULT_TTL)
                 .coerceIn(0, ProtocolConstants.MAX_TTL),
             autoCloudSyncEnabled = prefs.getBoolean(KEY_AUTO_CLOUD_SYNC, true),
+            bleDiscoveryEnabled = prefs.getBoolean(KEY_BLE_ENABLED, true),
+            notificationsEnabled = prefs.getBoolean(KEY_NOTIF_ENABLED, true),
             cloudApiUrl = prefs.getString(KEY_CLOUD_URL, BuildConfig.DEFAULT_CLOUD_API_URL)
                 ?: BuildConfig.DEFAULT_CLOUD_API_URL,
             cloudApiKey = prefs.getString(KEY_CLOUD_KEY, BuildConfig.DEFAULT_CLOUD_API_KEY)
-                ?: BuildConfig.DEFAULT_CLOUD_API_KEY
+                ?: BuildConfig.DEFAULT_CLOUD_API_KEY,
+            cognitoEmail = prefs.getString(KEY_COGNITO_EMAIL, "") ?: "",
+            cognitoIdToken = prefs.getString(KEY_COGNITO_TOKEN, "") ?: "",
+            cognitoUserPoolId = prefs.getString(KEY_COGNITO_POOL_ID, "") ?: "",
+            cognitoClientId = prefs.getString(KEY_COGNITO_CLIENT_ID, "") ?: "",
+            cognitoRegion = prefs.getString(KEY_COGNITO_REGION, "") ?: ""
         )
     }
 
@@ -66,22 +82,21 @@ class AppPreferences(context: Context) {
         _settings.value = loadSettings()
     }
 
-    fun setOnboardingCompleted(done: Boolean) {
-        prefs.edit().putBoolean(KEY_ONBOARDING, done).apply()
-        _settings.value = loadSettings()
-    }
-
     fun updateProfileAndMesh(
         displayName: String,
         autoForward: Boolean,
         ttl: Int,
-        autoCloudSync: Boolean
+        autoCloudSync: Boolean,
+        bleEnabled: Boolean,
+        notificationsEnabled: Boolean
     ) {
         prefs.edit()
             .putString(KEY_DISPLAY_NAME, displayName.trim().take(64).ifEmpty { "ResQNet Unit" })
             .putBoolean(KEY_AUTO_FORWARD, autoForward)
             .putInt(KEY_TTL, ttl.coerceIn(0, ProtocolConstants.MAX_TTL))
             .putBoolean(KEY_AUTO_CLOUD_SYNC, autoCloudSync)
+            .putBoolean(KEY_BLE_ENABLED, bleEnabled)
+            .putBoolean(KEY_NOTIF_ENABLED, notificationsEnabled)
             .apply()
         _settings.value = loadSettings()
     }
@@ -94,6 +109,30 @@ class AppPreferences(context: Context) {
         _settings.value = loadSettings()
     }
 
+    fun updateCognitoConfig(region: String, userPoolId: String, clientId: String) {
+        prefs.edit()
+            .putString(KEY_COGNITO_REGION, region.trim())
+            .putString(KEY_COGNITO_POOL_ID, userPoolId.trim())
+            .putString(KEY_COGNITO_CLIENT_ID, clientId.trim())
+            .apply()
+        _settings.value = loadSettings()
+    }
+
+    fun saveCognitoSession(email: String, idToken: String) {
+        prefs.edit()
+            .putString(KEY_COGNITO_EMAIL, email.trim())
+            .putString(KEY_COGNITO_TOKEN, idToken.trim())
+            .apply()
+        _settings.value = loadSettings()
+    }
+
+    fun clearCognitoSession() {
+        prefs.edit()
+            .remove(KEY_COGNITO_TOKEN)
+            .apply()
+        _settings.value = loadSettings()
+    }
+
     private companion object {
         const val KEY_DEVICE_ID = "device_id"
         const val KEY_DISPLAY_NAME = "display_name"
@@ -102,7 +141,14 @@ class AppPreferences(context: Context) {
         const val KEY_AUTO_FORWARD = "auto_forward"
         const val KEY_TTL = "default_ttl"
         const val KEY_AUTO_CLOUD_SYNC = "auto_cloud_sync"
+        const val KEY_BLE_ENABLED = "ble_enabled"
+        const val KEY_NOTIF_ENABLED = "notifications_enabled"
         const val KEY_CLOUD_URL = "cloud_api_url"
         const val KEY_CLOUD_KEY = "cloud_api_key"
+        const val KEY_COGNITO_EMAIL = "cognito_email"
+        const val KEY_COGNITO_TOKEN = "cognito_id_token"
+        const val KEY_COGNITO_POOL_ID = "cognito_pool_id"
+        const val KEY_COGNITO_CLIENT_ID = "cognito_client_id"
+        const val KEY_COGNITO_REGION = "cognito_region"
     }
 }

@@ -1,6 +1,7 @@
 package com.resqnet.app.data.repository
 
 import android.content.Context
+import android.net.Uri
 import com.resqnet.app.data.local.AppPreferences
 import com.resqnet.app.data.local.PeerEventEntity
 import com.resqnet.app.data.local.SosDao
@@ -113,16 +114,18 @@ class ResQNetRepository(
     suspend fun getRecentKnownIds(): List<String> = sosDao.getRecentIds(150)
 
     /**
-     * Store-and-forward delta exchange when a peer connects and exchanges HAVE inventories:
-     * - Locally created SOS/ACK are always sent to peers missing them.
-     * - Received SOS from other peers are forwarded ONLY if autoForward is enabled and TTL > 0,
-     *   decrementing TTL to prevent loops and tracking forwardedToCount.
+     * Multi-hop store-and-forward delta exchange when a peer connects and exchanges HAVE:
+     * - Locally created non-expired SOS/ACK are always sent to peers missing them.
+     * - Received non-expired SOS are forwarded if autoForward is enabled and TTL > 0,
+     *   decrementing TTL, appending self to relayPath, and preventing loops.
      */
     suspend fun getMessagesForSync(missingIds: List<String>): List<ProtocolMessage> {
         val settings = preferences.settings.value
+        val now = System.currentTimeMillis()
         val entities = sosDao.getByIds(missingIds.take(100))
         val out = mutableListOf<ProtocolMessage>()
         for (entity in entities) {
+            if (entity.isExpired(now)) continue
             if (entity.isMine) {
                 out += entity.toSosProtocolMessage()
                 entity.toAckProtocolMessage()?.let { out += it }
@@ -130,7 +133,11 @@ class ResQNetRepository(
                     sosDao.advanceLocalStatus(entity.id, LocalDeliveryStatus.SENDING)
                 }
             } else if (settings.autoForwardEnabled && entity.ttl > 0) {
-                val decremented = ProtocolCodec.decrementForForward(entity.toSosProtocolMessage())
+                val decremented = ProtocolCodec.decrementForForward(
+                    msg = entity.toSosProtocolMessage(),
+                    relayNodeLabel = settings.displayName,
+                    nowMs = now
+                )
                 if (decremented != null) {
                     out += decremented
                     entity.toAckProtocolMessage()?.let { out += it }
@@ -140,7 +147,7 @@ class ResQNetRepository(
                             messageId = entity.id,
                             direction = "FORWARDED",
                             peerAddressOrName = "New P2P Peer",
-                            summary = "Store-and-forward relay (ttl=${decremented.ttl})"
+                            summary = "Store-and-forward relay (ttl=${decremented.ttl}, path=${decremented.relayPath?.joinToString("->")})"
                         )
                     )
                 }
@@ -149,13 +156,29 @@ class ResQNetRepository(
         return out
     }
 
+    suspend fun retryPendingOutboundOverTcp(): Int {
+        val bridge = activeBridge ?: return 0
+        val pending = sosDao.getPendingOutbound()
+        var retried = 0
+        for (entity in pending) {
+            if (entity.isExpired()) continue
+            val sent = bridge.broadcast(entity.toSosProtocolMessage())
+            if (sent > 0) {
+                retried++
+                sosDao.advanceLocalStatus(entity.id, LocalDeliveryStatus.SENDING)
+            }
+        }
+        return retried
+    }
+
     suspend fun createAndSendSos(
         category: EmergencyCategory,
         description: String,
         peopleCount: Int,
         injuredCount: Int,
         location: GeoLocation?,
-        priorityOverride: Int? = null
+        priorityOverride: Int? = null,
+        localAttachmentUri: String? = null
     ): SosEntity {
         val settings = preferences.settings.value
         val safePeople = peopleCount.coerceIn(1, 10_000)
@@ -167,6 +190,8 @@ class ResQNetRepository(
         }
         val id = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
+        val expiresAt = now + ProtocolConstants.DEFAULT_EXPIRATION_MS
+        val initialRelayCsv = SosEntity.encodeCsv(listOf(settings.displayName))
 
         val initialEntity = SosEntity(
             id = id,
@@ -185,7 +210,10 @@ class ResQNetRepository(
             isMine = true,
             localStatus = LocalDeliveryStatus.CREATED,
             ackStatus = AckStatus.NONE,
-            cloudStatus = CloudSyncStatus.PENDING
+            cloudStatus = CloudSyncStatus.PENDING,
+            expiresAtMs = expiresAt,
+            relayPathCsv = initialRelayCsv,
+            localAttachmentUri = localAttachmentUri
         )
 
         sosDao.insertIgnore(initialEntity)
@@ -194,7 +222,7 @@ class ResQNetRepository(
                 messageId = id,
                 direction = "CREATED",
                 peerAddressOrName = settings.displayName,
-                summary = "${category.label} SOS created (P$priority, $safePeople affected)"
+                summary = "${category.label} SOS saved locally (P$priority, $safePeople affected)"
             )
         )
 
@@ -207,7 +235,7 @@ class ResQNetRepository(
                     messageId = id,
                     direction = "SENDING",
                     peerAddressOrName = "$sentPeers Wi-Fi Direct peer(s)",
-                    summary = "Transmitted SOS over TCP port 8888"
+                    summary = "Sent SOS over TCP port 8888"
                 )
             )
         } else {
@@ -217,7 +245,7 @@ class ResQNetRepository(
                     messageId = id,
                     direction = "QUEUED",
                     peerAddressOrName = "Local Store",
-                    summary = "Queued offline — will send automatically when peer connects"
+                    summary = "Queued offline — will retry automatically when a peer connects"
                 )
             )
         }
@@ -256,7 +284,8 @@ class ResQNetRepository(
             ttl = settings.defaultTtl.coerceIn(0, ProtocolConstants.MAX_TTL),
             ref = sosId,
             ackStatus = ackStatus.name,
-            text = note?.trim()?.takeIf { it.isNotEmpty() }
+            text = note?.trim()?.takeIf { it.isNotEmpty() },
+            relayPath = listOf(settings.displayName)
         )
 
         val sentCount = activeBridge?.broadcast(ackWire) ?: 0
@@ -281,6 +310,11 @@ class ResQNetRepository(
         fromIp: String
     ) {
         val settings = preferences.settings.value
+        val now = System.currentTimeMillis()
+        if (ProtocolCodec.isExpired(message, now)) {
+            return
+        }
+
         when (MessageType.fromWire(message.type)) {
             MessageType.SOS -> {
                 val category = EmergencyCategory.fromWire(message.cat) ?: EmergencyCategory.OTHER
@@ -294,9 +328,17 @@ class ResQNetRepository(
                     AckStatus.NONE -> LocalDeliveryStatus.DELIVERED_TO_PEER
                 }
 
-                // Store remaining TTL decremented so subsequent store-and-forward respects hop bounds
+                val incomingPath = message.relayPath.orEmpty()
+                    .ifEmpty { listOf(message.name ?: message.origin) }
+                val updatedPath = if (incomingPath.lastOrNull() == settings.displayName) {
+                    incomingPath
+                } else {
+                    (incomingPath + settings.displayName).takeLast(16)
+                }
+                val hopCount = (updatedPath.size - 1).coerceAtLeast(1)
                 val remainingTtlAfterHop = (message.ttl - 1).coerceAtLeast(0)
-                val sourceLabel = message.name ?: fromIp
+                val sourceLabel = incomingPath.lastOrNull() ?: message.name ?: fromIp
+                val viaRelay = hopCount > 1
 
                 val entity = SosEntity(
                     id = message.id,
@@ -318,9 +360,14 @@ class ResQNetRepository(
                     localStatus = initialLocal,
                     ackStatus = initialAck,
                     cloudStatus = CloudSyncStatus.PENDING,
-                    hopCount = 1,
+                    hopCount = hopCount,
                     forwardedFrom = sourceLabel,
-                    deliveredAtMs = System.currentTimeMillis()
+                    deliveredAtMs = now,
+                    expiresAtMs = message.expiresAt ?: (maxOf(now, message.ts) + ProtocolConstants.DEFAULT_EXPIRATION_MS),
+                    relayPathCsv = SosEntity.encodeCsv(updatedPath),
+                    reachedDevicesCsv = SosEntity.encodeCsv(listOf(settings.displayName)),
+                    forwardedThroughRelay = viaRelay,
+                    s3AttachmentKey = message.attachmentKey
                 )
 
                 val rowId = sosDao.insertIgnore(entity)
@@ -332,25 +379,30 @@ class ResQNetRepository(
                 sosDao.insertEvent(
                     PeerEventEntity(
                         messageId = message.id,
-                        direction = "RECEIVED",
+                        direction = if (viaRelay) "RELAY_RECEIVED" else "RECEIVED",
                         peerAddressOrName = sourceLabel,
-                        summary = "Received ${category.label} SOS (P$prio)"
+                        summary = "Received ${category.label} SOS (path=${updatedPath.joinToString("->")})"
                     )
                 )
 
-                // Confirm receipt back to sender so sender marks DELIVERED_TO_PEER
+                // Send HAVE receipt (ttl=1 allows 1-hop relay receipt propagation back to origin!)
                 val haveReceipt = ProtocolMessage(
                     type = MessageType.HAVE.name,
                     origin = settings.deviceId,
                     name = settings.displayName,
-                    ttl = 0,
-                    haveIds = listOf(message.id)
+                    ttl = 1,
+                    haveIds = listOf(message.id),
+                    reachedDevices = listOf(settings.displayName)
                 )
                 activeBridge?.sendToSocket(fromSocketId, haveReceipt)
 
-                // Immediate controlled relay to other connected sockets in this P2P group
+                // Multi-hop relay to all other connected sockets in this P2P group (excluding source)
                 if (settings.autoForwardEnabled) {
-                    val forwarded = ProtocolCodec.decrementForForward(message)
+                    val forwarded = ProtocolCodec.decrementForForward(
+                        msg = message,
+                        relayNodeLabel = settings.displayName,
+                        nowMs = now
+                    )
                     if (forwarded != null) {
                         val fwdCount = activeBridge?.broadcast(
                             forwarded,
@@ -364,7 +416,7 @@ class ResQNetRepository(
                                     messageId = message.id,
                                     direction = "FORWARDED",
                                     peerAddressOrName = "$fwdCount peer(s)",
-                                    summary = "Relayed SOS (remaining ttl=${forwarded.ttl})"
+                                    summary = "Multi-hop relay (ttl=${forwarded.ttl}, path=${forwarded.relayPath?.joinToString("->")})"
                                 )
                             )
                         }
@@ -379,27 +431,33 @@ class ResQNetRepository(
             MessageType.ACK -> {
                 val ref = message.ref ?: return
                 val ackStatus = AckStatus.fromWire(message.ackStatus) ?: return
+                val responderLabel = message.name ?: message.origin
                 val applied = sosDao.applyAckMonotonic(
                     sosId = ref,
                     ackStatus = ackStatus,
                     ackMessageId = message.id,
-                    ackBy = message.name ?: message.origin,
+                    ackBy = responderLabel,
                     ackNote = message.text,
                     ackAtMs = message.ts
                 )
                 if (!applied) return
 
+                sosDao.recordReachedDevices(ref, listOf(responderLabel), viaRelay = message.relayPath.orEmpty().size > 1)
                 sosDao.insertEvent(
                     PeerEventEntity(
                         messageId = message.id,
                         direction = "ACK_RECEIVED",
-                        peerAddressOrName = message.name ?: fromIp,
+                        peerAddressOrName = responderLabel,
                         summary = "Received ${ackStatus.name} for ${ref.take(8)}"
                     )
                 )
 
                 if (settings.autoForwardEnabled) {
-                    val forwarded = ProtocolCodec.decrementForForward(message)
+                    val forwarded = ProtocolCodec.decrementForForward(
+                        msg = message,
+                        relayNodeLabel = settings.displayName,
+                        nowMs = now
+                    )
                     if (forwarded != null) {
                         activeBridge?.broadcast(
                             forwarded,
@@ -415,8 +473,22 @@ class ResQNetRepository(
             }
 
             MessageType.HAVE -> {
+                val reached = (message.reachedDevices.orEmpty() + listOfNotNull(message.name ?: message.origin))
+                    .distinct()
+                var anyUpdated = false
                 message.haveIds.orEmpty().forEach { knownId ->
-                    sosDao.advanceLocalStatus(knownId, LocalDeliveryStatus.DELIVERED_TO_PEER)
+                    val adv = sosDao.advanceLocalStatus(knownId, LocalDeliveryStatus.DELIVERED_TO_PEER)
+                    val rec = sosDao.recordReachedDevices(
+                        id = knownId,
+                        deviceLabels = reached,
+                        viaRelay = message.ttl == 0 && reached.any { it != (message.name ?: message.origin) }
+                    )
+                    if (adv || rec) anyUpdated = true
+                }
+                // Propagate HAVE receipt 1 hop back so Device A learns Device C received via Device B
+                if (anyUpdated && message.ttl > 0 && settings.autoForwardEnabled) {
+                    val relayHave = message.copy(ttl = 0, reachedDevices = reached)
+                    activeBridge?.broadcast(relayHave, excludeSocketId = fromSocketId, isForward = true)
                 }
             }
 
@@ -428,16 +500,17 @@ class ResQNetRepository(
         val settings = preferences.settings.value
         val baseUrl = settings.cloudApiUrl.trim()
         val apiKey = settings.cloudApiKey.trim()
+        val bearer = settings.cognitoIdToken.trim()
 
         if (baseUrl.isBlank()) {
-            val msg = "AWS API Gateway URL not configured in Settings"
+            val msg = "AWS API Gateway URL not configured in Profile/Settings"
             _lastSyncSummary.value = msg
             return SyncRunOutcome(0, 0, shouldRetryLater = false, message = msg)
         }
 
         val pending = sosDao.getPendingCloudSync()
         if (pending.isEmpty()) {
-            val msg = "All local reports are synced"
+            val msg = "All local reports are synced with AWS"
             _lastSyncSummary.value = msg
             return SyncRunOutcome(0, 0, shouldRetryLater = false, message = msg)
         }
@@ -457,19 +530,35 @@ class ResQNetRepository(
                 syncedAtMs = null
             )
 
-            val sosResult = cloudApiClient.uploadMessage(baseUrl, apiKey, entity.toSosProtocolMessage())
+            // 1. Optional S3 attachment upload when internet is available
+            var currentEntity = entity
+            if (!currentEntity.localAttachmentUri.isNullOrBlank() && currentEntity.s3AttachmentKey.isNullOrBlank()) {
+                val uploadedKey = tryUploadAttachmentToS3(baseUrl, apiKey, currentEntity)
+                if (uploadedKey != null) {
+                    sosDao.updateAttachmentKey(currentEntity.id, uploadedKey)
+                    currentEntity = currentEntity.copy(s3AttachmentKey = uploadedKey)
+                }
+            }
+
+            // 2. Upload canonical SOS payload
+            val sosResult = cloudApiClient.uploadMessage(
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                message = currentEntity.toSosProtocolMessage(),
+                bearerToken = bearer
+            )
             when (sosResult) {
                 is CloudCallResult.Success -> {
-                    val ackMsg = entity.toAckProtocolMessage()
+                    val ackMsg = currentEntity.toAckProtocolMessage()
                     val ackOk = if (ackMsg != null) {
-                        when (val ackRes = cloudApiClient.uploadMessage(baseUrl, apiKey, ackMsg)) {
+                        when (val ackRes = cloudApiClient.uploadMessage(baseUrl, apiKey, ackMsg, bearer)) {
                             is CloudCallResult.Success -> true
                             is CloudCallResult.ClientError -> {
                                 sosDao.updateCloudStatus(
-                                    id = entity.id,
+                                    id = currentEntity.id,
                                     status = CloudSyncStatus.FAILED,
                                     error = "ACK rejected (${ackRes.code}): ${ackRes.message}",
-                                    retryCount = entity.cloudRetryCount + 1,
+                                    retryCount = currentEntity.cloudRetryCount + 1,
                                     attemptMs = System.currentTimeMillis(),
                                     syncedAtMs = null
                                 )
@@ -478,10 +567,10 @@ class ResQNetRepository(
                             is CloudCallResult.TransientFailure -> {
                                 retryLater = true
                                 sosDao.updateCloudStatus(
-                                    id = entity.id,
+                                    id = currentEntity.id,
                                     status = CloudSyncStatus.FAILED,
                                     error = ackRes.message,
-                                    retryCount = entity.cloudRetryCount + 1,
+                                    retryCount = currentEntity.cloudRetryCount + 1,
                                     attemptMs = System.currentTimeMillis(),
                                     syncedAtMs = null
                                 )
@@ -496,16 +585,16 @@ class ResQNetRepository(
                         synced++
                         val doneMs = System.currentTimeMillis()
                         sosDao.updateCloudStatus(
-                            id = entity.id,
+                            id = currentEntity.id,
                             status = CloudSyncStatus.SYNCED_TO_AWS,
                             error = null,
-                            retryCount = entity.cloudRetryCount,
+                            retryCount = currentEntity.cloudRetryCount,
                             attemptMs = doneMs,
                             syncedAtMs = doneMs
                         )
                         sosDao.insertEvent(
                             PeerEventEntity(
-                                messageId = entity.id,
+                                messageId = currentEntity.id,
                                 direction = "CLOUD_SYNC",
                                 peerAddressOrName = "AWS API Gateway",
                                 summary = "Synced (${sosResult.status}, SNS=${sosResult.snsPublished})"
@@ -519,10 +608,10 @@ class ResQNetRepository(
                 is CloudCallResult.ClientError -> {
                     failed++
                     sosDao.updateCloudStatus(
-                        id = entity.id,
+                        id = currentEntity.id,
                         status = CloudSyncStatus.FAILED,
                         error = "Rejected (${sosResult.code}): ${sosResult.message}",
-                        retryCount = entity.cloudRetryCount + 1,
+                        retryCount = currentEntity.cloudRetryCount + 1,
                         attemptMs = System.currentTimeMillis(),
                         syncedAtMs = null
                     )
@@ -532,10 +621,10 @@ class ResQNetRepository(
                     failed++
                     retryLater = true
                     sosDao.updateCloudStatus(
-                        id = entity.id,
+                        id = currentEntity.id,
                         status = CloudSyncStatus.FAILED,
                         error = sosResult.message,
-                        retryCount = entity.cloudRetryCount + 1,
+                        retryCount = currentEntity.cloudRetryCount + 1,
                         attemptMs = System.currentTimeMillis(),
                         syncedAtMs = null
                     )
@@ -548,6 +637,27 @@ class ResQNetRepository(
         return SyncRunOutcome(synced, failed, retryLater, summary)
     }
 
+    private suspend fun tryUploadAttachmentToS3(
+        baseUrl: String,
+        apiKey: String,
+        entity: SosEntity
+    ): String? {
+        val uriStr = entity.localAttachmentUri ?: return null
+        return runCatching {
+            val uri = Uri.parse(uriStr)
+            val contentType = appContext.contentResolver.getType(uri) ?: "image/jpeg"
+            val bytes = appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                stream.readBytes()
+            } ?: return null
+            if (bytes.isEmpty() || bytes.size > 5 * 1024 * 1024) return null
+
+            val presign = cloudApiClient.requestPresignedUpload(baseUrl, apiKey, entity.id, contentType)
+                .getOrThrow()
+            cloudApiClient.uploadToPresignedUrl(presign.uploadUrl, bytes, contentType).getOrThrow()
+            presign.objectKey
+        }.getOrNull()
+    }
+
     suspend fun insertSyntheticDrillSos(): SosEntity {
         val settings = preferences.settings.value
         val id = "demo-${UUID.randomUUID().toString().take(12)}"
@@ -556,7 +666,7 @@ class ResQNetRepository(
             originDeviceId = settings.deviceId,
             senderName = "[DRILL] ${settings.displayName}",
             createdAtMs = System.currentTimeMillis(),
-            ttl = 2,
+            ttl = 3,
             priority = 5,
             category = EmergencyCategory.TRAPPED,
             peopleCount = 3,
@@ -568,7 +678,8 @@ class ResQNetRepository(
             isMine = true,
             localStatus = LocalDeliveryStatus.QUEUED,
             ackStatus = AckStatus.NONE,
-            cloudStatus = CloudSyncStatus.PENDING
+            cloudStatus = CloudSyncStatus.PENDING,
+            relayPathCsv = SosEntity.encodeCsv(listOf(settings.displayName))
         )
         sosDao.insertIgnore(entity)
         return entity
