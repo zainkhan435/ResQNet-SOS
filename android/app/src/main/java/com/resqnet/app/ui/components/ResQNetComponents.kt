@@ -181,7 +181,7 @@ fun GradientBannerCard(
                     center = Offset(size.width * 0.12f, size.height * 0.95f)
                 )
             }
-            Box(modifier = Modifier.padding(20.dp)) {
+            Box(modifier = Modifier.padding(16.dp)) {
                 content()
             }
         }
@@ -543,7 +543,7 @@ fun categoryIconAndTint(category: EmergencyCategory, priority: Int): Pair<ImageV
     EmergencyCategory.TRAPPED -> Icons.Default.Warning to SosRed
     EmergencyCategory.SECURITY -> Icons.Default.Security to WarningAmber
     EmergencyCategory.SUPPLIES -> Icons.Default.Inventory2 to BrandBlue
-    EmergencyCategory.OTHER -> Icons.Default.Sos to BrandIndigo
+    EmergencyCategory.OTHER -> Icons.Default.NotificationsActive to BrandIndigo
 }
 
 @Composable
@@ -625,8 +625,13 @@ fun SosReportCard(
             Spacer(Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
+                val cardTitle = if (report.description.startsWith(report.category.label, ignoreCase = true)) {
+                    report.description
+                } else {
+                    "${report.category.label} • ${report.description}"
+                }
                 Text(
-                    text = "${report.category.label} • ${report.description}",
+                    text = cardTitle,
                     style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary,
                     maxLines = 1,

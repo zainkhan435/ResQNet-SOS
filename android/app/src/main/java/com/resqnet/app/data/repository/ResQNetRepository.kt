@@ -53,6 +53,7 @@ interface MeshTransportBridge {
     fun sendToSocket(socketId: String, message: ProtocolMessage): Boolean
     fun updateEmergencyBeacons(specs: List<BleBeaconBroadcastSpec>) {}
     fun markLocalBeaconTag(tagHex: String) {}
+    fun syncKnownBeaconTags(tagHexes: Collection<String>) {}
     fun markBeaconResolvedOrDownloaded(tagHex: String) {}
     fun ensureBleMonitoringActive() {}
 }
@@ -353,6 +354,9 @@ class ResQNetRepository(
     suspend fun syncActiveEmergencyBeacons() {
         val bridge = activeBridge ?: return
         val settings = preferences.settings.value
+        val allKnownTags = sosDao.getAllIds().map { BleEmergencyBeaconCodec.deriveBeaconTagHex(it) }
+        bridge.syncKnownBeaconTags(allKnownTags)
+
         if (!settings.bleDiscoveryEnabled) {
             bridge.updateEmergencyBeacons(emptyList())
             return
@@ -362,13 +366,15 @@ class ResQNetRepository(
             if (!entity.isMine && (!settings.autoForwardEnabled || entity.ttl <= 0)) {
                 null
             } else {
-                val txTtl = if (entity.isMine) entity.ttl else entity.ttl
+                if (entity.isMine) {
+                    bridge.markLocalBeaconTag(BleEmergencyBeaconCodec.deriveBeaconTagHex(entity.id))
+                }
                 val spec = BleBeaconBroadcastSpec(
                     sosId = entity.id,
                     category = entity.category,
                     priority = entity.priority,
-                    ttl = txTtl,
-                    isRelayed = !entity.isMine || entity.hopCount > 0 || entity.forwardedThroughRelay,
+                    ttl = entity.ttl,
+                    isRelayed = !entity.isMine || entity.hopCount > 0,
                     originDeviceId = entity.originDeviceId,
                     createdAtMs = entity.createdAtMs
                 )

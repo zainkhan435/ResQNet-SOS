@@ -184,47 +184,48 @@ class BleDiscoveryManager(
         val decoded = BleEmergencyBeaconCodec.decode(rawData)
         val fallbackName = runCatching { result.device.name }.getOrNull()?.takeIf { it.isNotBlank() }
 
-        if (decoded != null) {
-            val isOwnBeacon = ownCreatedBeaconTags.contains(decoded.beaconTagHex)
-            seenPeers[addr] = BlePeer(
-                deviceName = fallbackName ?: decoded.senderTag,
+        if (decoded == null) {
+            return
+        }
+
+        val ownSenderTag = BleEmergencyBeaconCodec.deriveSenderTag(deviceIdProvider())
+        if (decoded.senderTag == ownSenderTag) {
+            return
+        }
+
+        val alreadyKnownLocally = ownCreatedBeaconTags.contains(decoded.beaconTagHex) ||
+            resolvedBeaconTags.contains(decoded.beaconTagHex)
+
+        seenPeers[decoded.senderTag] = BlePeer(
+            deviceName = fallbackName ?: decoded.senderTag,
+            deviceAddress = addr,
+            rssi = result.rssi,
+            lastSeenMs = now,
+            isEmergencyBeacon = decoded.isEmergency && !alreadyKnownLocally,
+            senderTag = decoded.senderTag,
+            categoryLabel = if (decoded.isEmergency) decoded.category.label else null,
+            priority = if (decoded.isEmergency) decoded.priority else 0,
+            beaconTagHex = decoded.beaconTagHex
+        )
+
+        if (decoded.isEmergency && !alreadyKnownLocally) {
+            val detection = BleEmergencyDetection(
+                beaconTagHex = decoded.beaconTagHex,
                 deviceAddress = addr,
-                rssi = result.rssi,
-                lastSeenMs = now,
-                isEmergencyBeacon = decoded.isEmergency && !isOwnBeacon,
                 senderTag = decoded.senderTag,
-                categoryLabel = if (decoded.isEmergency) decoded.category.label else null,
-                priority = if (decoded.isEmergency) decoded.priority else 0,
-                beaconTagHex = decoded.beaconTagHex
-            )
-
-            if (decoded.isEmergency && !isOwnBeacon && !resolvedBeaconTags.contains(decoded.beaconTagHex)) {
-                val detection = BleEmergencyDetection(
-                    beaconTagHex = decoded.beaconTagHex,
-                    deviceAddress = addr,
-                    senderTag = decoded.senderTag,
-                    category = decoded.category,
-                    priority = decoded.priority,
-                    ttl = decoded.ttl,
-                    isRelayed = decoded.isRelayed,
-                    rssi = result.rssi,
-                    detectedAtMs = activeDetections[decoded.beaconTagHex]?.detectedAtMs ?: now,
-                    matchedDeviceName = fallbackName
-                )
-                activeDetections[decoded.beaconTagHex] = detection
-
-                if (emergencyAlertsEnabledProvider() && alertedBeaconTags.add(decoded.beaconTagHex)) {
-                    _emergencyDetections.tryEmit(detection)
-                }
-            }
-        } else {
-            val legacyTag = rawData?.toString(Charsets.UTF_8)?.trim()?.takeIf { it.isNotEmpty() }
-            seenPeers[addr] = BlePeer(
-                deviceName = legacyTag ?: fallbackName ?: "ResQNet BLE Peer",
-                deviceAddress = addr,
+                category = decoded.category,
+                priority = decoded.priority,
+                ttl = decoded.ttl,
+                isRelayed = decoded.isRelayed,
                 rssi = result.rssi,
-                lastSeenMs = now
+                detectedAtMs = activeDetections[decoded.beaconTagHex]?.detectedAtMs ?: now,
+                matchedDeviceName = fallbackName
             )
+            activeDetections[decoded.beaconTagHex] = detection
+
+            if (emergencyAlertsEnabledProvider() && alertedBeaconTags.add(decoded.beaconTagHex)) {
+                _emergencyDetections.tryEmit(detection)
+            }
         }
         publishPeersAndDetections()
     }
@@ -304,12 +305,22 @@ class BleDiscoveryManager(
 
     fun markOwnBeaconTag(beaconTagHex: String) {
         ownCreatedBeaconTags.add(beaconTagHex)
+        alertedBeaconTags.add(beaconTagHex)
         activeDetections.remove(beaconTagHex)
+        publishPeersAndDetections()
+    }
+
+    fun syncKnownLocalBeaconTags(beaconTags: Collection<String>) {
+        if (beaconTags.isEmpty()) return
+        ownCreatedBeaconTags.addAll(beaconTags)
+        alertedBeaconTags.addAll(beaconTags)
+        beaconTags.forEach { activeDetections.remove(it) }
         publishPeersAndDetections()
     }
 
     fun markBeaconResolvedOrDownloaded(beaconTagHex: String) {
         resolvedBeaconTags.add(beaconTagHex)
+        ownCreatedBeaconTags.add(beaconTagHex)
         alertedBeaconTags.add(beaconTagHex)
         activeDetections.remove(beaconTagHex)
         publishPeersAndDetections()

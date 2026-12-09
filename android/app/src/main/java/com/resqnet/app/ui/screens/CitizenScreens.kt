@@ -39,9 +39,9 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Sos
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Card
@@ -125,8 +125,14 @@ fun CitizenHomeScreen(
     val pendingCloudCount = reports.count {
         it.cloudStatus == CloudSyncStatus.PENDING || it.cloudStatus == CloudSyncStatus.FAILED
     }
-    val nearbyTotal = (transport.discoveredPeers.size + transport.blePeers.size)
-        .coerceAtLeast(transport.bleDetectedBeacons.size)
+    val bleResqnetCount = transport.blePeers.size
+    val p2pPeersCount = transport.discoveredPeers.size
+    val nearbyTotal = (bleResqnetCount + p2pPeersCount).coerceAtLeast(transport.bleDetectedBeacons.size)
+    val heroPeerSummary = when {
+        bleResqnetCount > 0 -> "$bleResqnetCount ResQNet BLE  •  ${transport.tcpConnectedPeers.size} Linked"
+        p2pPeersCount > 0 -> "$p2pPeersCount P2P Found  •  ${transport.tcpConnectedPeers.size} Linked"
+        else -> "0 Nearby  •  ${transport.tcpConnectedPeers.size} Linked"
+    }
 
     val tabReports = remember(reports, homeTab, settings.role) {
         val base = when (homeTab) {
@@ -151,7 +157,7 @@ fun CitizenHomeScreen(
                 .padding(padding)
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Minimalist Reference Header Bar (Role pill left, Diagnostics + Avatar right)
             item {
@@ -301,7 +307,7 @@ fun CitizenHomeScreen(
                             }
 
                             Text(
-                                text = "$nearbyTotal Nearby  •  ${transport.tcpConnectedPeers.size} Linked",
+                                text = heroPeerSummary,
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold
@@ -358,7 +364,7 @@ fun CitizenHomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
-                                Icon(Icons.Default.Sos, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "Send Emergency SOS",
@@ -633,7 +639,7 @@ fun CreateSosScreen(
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     // Compact Affected / Injured row
                     Row(
@@ -794,7 +800,7 @@ fun CreateSosScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Sos, contentDescription = null, tint = Color.White)
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = if (submitting) "Broadcasting..." else "Broadcast Emergency SOS",

@@ -36,6 +36,9 @@ interface SosDao {
     @Query("SELECT id FROM sos_reports WHERE expiresAtMs > :nowMs ORDER BY createdAtMs DESC LIMIT :limit")
     suspend fun getRecentIds(limit: Int = 150, nowMs: Long = System.currentTimeMillis()): List<String>
 
+    @Query("SELECT id FROM sos_reports")
+    suspend fun getAllIds(): List<String>
+
     @Query("SELECT * FROM sos_reports WHERE id IN (:ids) ORDER BY createdAtMs ASC")
     suspend fun getByIds(ids: List<String>): List<SosEntity>
 

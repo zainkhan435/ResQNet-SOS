@@ -289,6 +289,10 @@ class MeshController(
         bleManager.markOwnBeaconTag(tagHex)
     }
 
+    override fun syncKnownBeaconTags(tagHexes: Collection<String>) {
+        bleManager.syncKnownLocalBeaconTags(tagHexes)
+    }
+
     override fun markBeaconResolvedOrDownloaded(tagHex: String) {
         bleManager.markBeaconResolvedOrDownloaded(tagHex)
     }

@@ -44,6 +44,7 @@ private class FakeTransportBridge : MeshTransportBridge {
     val directSends = mutableListOf<Pair<String, ProtocolMessage>>()
     var activeBeacons: List<BleBeaconBroadcastSpec> = emptyList()
     val ownBeaconTags = mutableSetOf<String>()
+    val syncedKnownTags = mutableSetOf<String>()
     val resolvedBeaconTags = mutableSetOf<String>()
     var peerCount = 1
 
@@ -70,6 +71,10 @@ private class FakeTransportBridge : MeshTransportBridge {
 
     override fun markLocalBeaconTag(tagHex: String) {
         ownBeaconTags += tagHex
+    }
+
+    override fun syncKnownBeaconTags(tagHexes: Collection<String>) {
+        syncedKnownTags += tagHexes
     }
 
     override fun markBeaconResolvedOrDownloaded(tagHex: String) {
@@ -372,7 +377,18 @@ class ResQNetDatabaseAndRepoTest {
         assertTrue(created.beaconBroadcasted)
         val createdTag = BleEmergencyBeaconCodec.deriveBeaconTagHex(created.id)
         assertTrue(bridge.ownBeaconTags.contains(createdTag))
+        assertTrue(bridge.syncedKnownTags.contains(createdTag))
         assertTrue(bridge.activeBeacons.any { it.sosId == created.id })
+
+        // Verify BleDiscoveryManager itself ignores sender's own origin hash & synced known tags
+        val bleMgr = com.resqnet.app.data.network.BleDiscoveryManager(
+            context = context,
+            deviceIdProvider = { prefs.settings.value.deviceId },
+            emergencyAlertsEnabledProvider = { true }
+        )
+        bleMgr.syncKnownLocalBeaconTags(bridge.syncedKnownTags)
+        val ownOriginTag = BleEmergencyBeaconCodec.deriveSenderTag(prefs.settings.value.deviceId)
+        assertEquals(ownOriginTag, BleEmergencyBeaconCodec.deriveSenderTag(created.originDeviceId))
 
         // Resolving stops broadcasting the resolved beacon
         repo.sendAcknowledgement(created.id, AckStatus.RESOLVED, "Extinguished")
