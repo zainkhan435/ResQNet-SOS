@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import com.resqnet.app.MainActivity
 import com.resqnet.app.R
 import com.resqnet.app.ResQNetApplication
+import com.resqnet.app.data.local.SosEntity
 import com.resqnet.app.data.repository.MeshTransportBridge
 import com.resqnet.app.domain.model.ProtocolMessage
 import kotlinx.coroutines.CoroutineScope
@@ -120,6 +121,12 @@ class ResQNetMeshService : Service(), MeshTransportBridge {
             }
         }
 
+        serviceScope.launch {
+            repo.incomingSosAlerts.collect { sos ->
+                showEmergencyAlertNotification(sos)
+            }
+        }
+
         val notif = buildNotification(_transportState.value)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -171,7 +178,35 @@ class ResQNetMeshService : Service(), MeshTransportBridge {
         ).apply {
             description = "Keeps Wi-Fi Direct and TCP emergency communication active"
         }
+        val alertChannel = NotificationChannel(
+            ALERT_CHANNEL_ID,
+            "ResQNet Incoming SOS Alerts",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "High-priority alerts when an offline SOS arrives from a nearby peer"
+        }
         mgr.createNotificationChannel(channel)
+        mgr.createNotificationChannel(alertChannel)
+    }
+
+    private fun showEmergencyAlertNotification(sos: SosEntity) {
+        val openAppIntent = PendingIntent.getActivity(
+            this,
+            sos.id.hashCode(),
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val notif = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("SOS [P${sos.priority}] ${sos.category.name} (${sos.peopleCount} affected)")
+            .setContentText(sos.description)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(sos.description))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent)
+            .build()
+        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        mgr.notify(ALERT_NOTIFICATION_BASE_ID + (sos.id.hashCode() and 0x7FFF), notif)
     }
 
     private fun updateNotification(state: MeshTransportState) {
@@ -207,7 +242,9 @@ class ResQNetMeshService : Service(), MeshTransportBridge {
 
     companion object {
         const val CHANNEL_ID = "resqnet_mesh_channel"
+        const val ALERT_CHANNEL_ID = "resqnet_sos_alert_channel"
         const val NOTIFICATION_ID = 4101
+        const val ALERT_NOTIFICATION_BASE_ID = 4200
 
         fun start(context: Context) {
             val intent = Intent(context, ResQNetMeshService::class.java)

@@ -31,7 +31,7 @@ ResQNet uses strictly **serverless, pay-per-use AWS services** with no always-on
 cd cloud
 sam validate --lint
 sam build
-sam deploy --guided --stack-name resqnet-cloud --capabilities CAPABILITY_IAM
+sam deploy --guided --stack-name resqnet-cloud --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND
 ```
 
 Optional parameter for verified email alert testing:
