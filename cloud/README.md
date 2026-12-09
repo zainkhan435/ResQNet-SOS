@@ -23,10 +23,11 @@ AWS Lambda (Node.js 22.x — Validation, Idempotency, Stats, Notifications)
 - `src/sos_handler/` — Lambda handler, strict `v1` protocol validator (matching `docs/CONTRACT.md`), DynamoDB repository, SNS publisher, and comprehensive unit tests (`node --test`).
 - `dashboard/` — Responsive dark-navy Cloud Operations Dashboard connecting directly to the deployed API Gateway endpoint.
 
-## Quick Local Tests
+## Quick Local Build & Tests
 
 ```bash
 cd cloud/src/sos_handler
+npm run build
 npm test
 ```
 

@@ -109,6 +109,7 @@ aws cloudformation describe-stacks --stack-name resqnet-cloud
 
 - **Stack Name:** `resqnet-cloud` (`ap-south-1`)
 - **API Base URL:** `https://83wpayr2oi.execute-api.ap-south-1.amazonaws.com/v1`
+- **Live Web Operations Dashboard (HTTPS):** `https://83wpayr2oi.execute-api.ap-south-1.amazonaws.com/v1/dashboard`
 - **API Key ID:** `rs8ni6rejb` *(value retrieved via `aws apigateway get-api-key --api-key rs8ni6rejb --include-value` and stored locally in gitignored `android/local.properties`)*
 - **DynamoDB Table:** `resqnet-cloud-Reports`
 - **Lambda Function:** `resqnet-cloud-SosHandler`

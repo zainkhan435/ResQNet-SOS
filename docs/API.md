@@ -10,6 +10,7 @@ All endpoints require HTTPS (`TLS 1.2+`). Write and read operations use the `x-a
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
+| `GET` | `/v1/dashboard` | Open | Serves the Cloud Operations Dashboard HTML shell (data queries still require `x-api-key`) |
 | `GET` | `/v1/health` | Open | Service health & DynamoDB/SNS configuration verification |
 | `POST` | `/v1/sos` | `x-api-key` | Idempotent ingestion of offline `SOS` or `ACK` messages |
 | `GET` | `/v1/sos` | `x-api-key` | List emergency reports (filterable by `cat`, `localStatus`, `limit`) |

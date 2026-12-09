@@ -5,6 +5,7 @@
   "type": "module",
   "main": "index.mjs",
   "scripts": {
+    "build": "node -e \"const fs=require('fs'),p=require('path');fs.mkdirSync('public',{recursive:true});for(const f of ['index.html','styles.css','app.js'])fs.copyFileSync(p.join('..','..','dashboard',f),p.join('public',f));\"",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {

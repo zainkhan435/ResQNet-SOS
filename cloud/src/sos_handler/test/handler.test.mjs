@@ -252,4 +252,9 @@ test('GET /health returns 200 and invalid JSON returns 400', async () => {
 
   const badJson = await handler({ httpMethod: 'POST', path: '/sos', body: '{bad' });
   assert.equal(badJson.statusCode, 400);
+
+  const dash = await handler({ httpMethod: 'GET', path: '/dashboard' });
+  assert.equal(dash.statusCode, 200);
+  assert.match(dash.headers['Content-Type'], /text\/html/);
+  assert.match(dash.body, /ResQNet Cloud Operations Center/);
 });

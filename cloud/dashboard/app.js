@@ -1,8 +1,12 @@
 const CATEGORIES = ['TRAPPED', 'MEDICAL', 'FIRE', 'SECURITY', 'SUPPLIES', 'OTHER'];
 
+const params = new URLSearchParams(window.location.search);
+const inferredApiUrl = window.location.hostname.includes('execute-api.')
+  ? `${window.location.origin}/${window.location.pathname.split('/').filter(Boolean)[0] || 'v1'}`
+  : '';
 const state = {
   mode: 'DISCONNECTED', // 'LIVE' | 'SYNTHETIC_DEMO' | 'DISCONNECTED'
-  apiUrl: sessionStorage.getItem('resqnet_api_url') || '',
+  apiUrl: params.get('apiUrl') || sessionStorage.getItem('resqnet_api_url') || inferredApiUrl,
   apiKey: sessionStorage.getItem('resqnet_api_key') || '',
   reports: [],
   stats: null,

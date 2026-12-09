@@ -1,9 +1,33 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { SNSClient } from '@aws-sdk/client-sns';
 import { validatePayload, PROTOCOL_VERSION } from './validator.mjs';
 import { createSosStore } from './store.mjs';
 import { emitMetric, logEvent } from './metrics.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+let cachedDashboardHtml = null;
+
+function loadDashboardHtml() {
+  if (cachedDashboardHtml) return cachedDashboardHtml;
+  const candidateDirs = [
+    path.join(__dirname, 'public'),
+    path.resolve(__dirname, '..', '..', 'dashboard'),
+  ];
+  const dir = candidateDirs.find((d) => fs.existsSync(path.join(d, 'index.html')));
+  if (!dir) return null;
+
+  const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(dir, 'styles.css'), 'utf8');
+  const js = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
+  cachedDashboardHtml = html
+    .replace('<link rel="stylesheet" href="styles.css" />', `<style>\n${css}\n</style>`)
+    .replace('<script src="app.js"></script>', `<script>\n${js}\n</script>`);
+  return cachedDashboardHtml;
+}
 
 let cachedStore = null;
 
@@ -55,6 +79,21 @@ export function createHandler(storeFactory = getDefaultStore) {
     }
 
     try {
+      if (method === 'GET' && path === '/dashboard') {
+        const html = loadDashboardHtml();
+        if (!html) {
+          return response(404, { ok: false, error: 'DASHBOARD_NOT_BUNDLED' });
+        }
+        return {
+          statusCode: 200,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'public, max-age=300',
+          },
+          body: html,
+        };
+      }
+
       if (method === 'GET' && path === '/health') {
         return response(200, {
           ok: true,
