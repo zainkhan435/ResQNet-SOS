@@ -2,7 +2,6 @@ package com.resqnet.app.ui.screens
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -33,10 +32,6 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -63,11 +58,17 @@ import com.resqnet.app.data.local.SosEntity
 import com.resqnet.app.domain.model.AckStatus
 import com.resqnet.app.domain.model.CloudSyncStatus
 import com.resqnet.app.domain.model.LocalDeliveryStatus
+import com.resqnet.app.ui.components.CleanSearchPill
+import com.resqnet.app.ui.components.CloudSyncRingBanner
 import com.resqnet.app.ui.components.EmptyPlaceholder
 import com.resqnet.app.ui.components.ResQNetTopBar
 import com.resqnet.app.ui.components.SectionTitle
+import com.resqnet.app.ui.components.SegmentedPillRow
 import com.resqnet.app.ui.components.SeverityBadge
+import com.resqnet.app.ui.components.SmoothTrendChartCard
+import com.resqnet.app.ui.components.SoftCard
 import com.resqnet.app.ui.components.SosReportCard
+import com.resqnet.app.ui.components.StatTile
 import com.resqnet.app.ui.components.StatusPill
 import com.resqnet.app.ui.components.colorForCloudStatus
 import com.resqnet.app.ui.components.colorForLocalStatus
@@ -128,23 +129,18 @@ fun EmergencyDetailsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp)
+                .padding(horizontal = 20.dp, vertical = 12.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Summary Card
-            Card(
-                colors = CardDefaults.cardColors(containerColor = CardSurface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                shape = RoundedCornerShape(20.dp)
-            ) {
+            SoftCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SeverityBadge(report.priority)
                         StatusPill(report.category.label, BrandIndigo)
                     }
                     Text(report.description, style = MaterialTheme.typography.titleLarge, color = TextPrimary)
-                    InfoRow("Origin Device", report.senderName ?: report.originDeviceId)
+                    InfoRow("Origin", report.senderName ?: report.originDeviceId)
                     InfoRow("Affected / Injured", "${report.peopleCount} affected • ${report.injuredCount} injured")
                     InfoRow("Created", formatTimestamp(report.createdAtMs))
                     InfoRow("Expires", formatTimestamp(report.expiresAtMs))
@@ -156,19 +152,15 @@ fun EmergencyDetailsScreen(
                 }
             }
 
-            // 2. Device A -> B -> C Visual Relay Path
-            Card(
-                colors = CardDefaults.cardColors(containerColor = CardSurface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                shape = RoundedCornerShape(20.dp)
-            ) {
+            // Device A -> B -> C Relay Visual
+            SoftCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Multi-Hop Relay Path (TTL ${report.ttl})", style = MaterialTheme.typography.titleMedium)
+                        Text("Device A → B → C Relay (TTL ${report.ttl})", style = MaterialTheme.typography.titleMedium)
                         StatusPill(
                             text = "${reachedDevices.size} Reached",
                             color = if (reachedDevices.isNotEmpty()) ConnectedGreen else WarningAmber
@@ -214,26 +206,18 @@ fun EmergencyDetailsScreen(
                             color = TextSecondary
                         )
                     } else {
-                        OutlinedButton(
-                            onClick = onOpenNearby,
-                            border = BorderStroke(1.dp, CardBorder),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text("Open Nearby Devices to Transfer / Relay", color = BrandIndigo)
+                        OutlinedButton(onClick = onOpenNearby, shape = RoundedCornerShape(999.dp)) {
+                            Text("Open Nearby Devices to Transfer", color = BrandIndigo)
                         }
                     }
                 }
             }
 
-            // 3. Complete 8-Milestone Tracking Pipeline
-            Card(
-                colors = CardDefaults.cardColors(containerColor = CardSurface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                shape = RoundedCornerShape(20.dp)
-            ) {
+            // All 8 Milestones
+            SoftCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionTitle("Delivery & Broadcast Milestones")
-                    TrackingStepRow("1. Saved locally (Room Database)", true, ConnectedGreen)
+                    TrackingStepRow("1. Saved locally (Room DB)", true, ConnectedGreen)
                     TrackingStepRow("2. Emergency beacon broadcast (BLE)", report.beaconBroadcasted, BrandBlue)
                     TrackingStepRow("3. Emergency detected via BLE alert", report.detectedViaBle, BrandIndigo)
                     TrackingStepRow("4. Queued for P2P transfer", isQueuedOrBeyond, if (isSent) ConnectedGreen else WarningAmber)
@@ -244,18 +228,13 @@ fun EmergencyDetailsScreen(
                 }
             }
 
-            // 4. Location & Optional S3 Attachment
-            Card(
-                colors = CardDefaults.cardColors(containerColor = CardSurface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                shape = RoundedCornerShape(20.dp)
-            ) {
+            SoftCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Location & Scene Media", style = MaterialTheme.typography.titleMedium)
+                    Text("Location & Media", style = MaterialTheme.typography.titleMedium)
                     if (report.latitude != null && report.longitude != null) {
                         Text(
-                            text = "Coordinates: ${"%.6f".format(report.latitude)}, ${"%.6f".format(report.longitude)}" +
-                                (report.locationAccuracy?.let { " (±${it.toInt()} m radius)" } ?: ""),
+                            text = "GPS: ${"%.6f".format(report.latitude)}, ${"%.6f".format(report.longitude)}" +
+                                (report.locationAccuracy?.let { " (±${it.toInt()} m)" } ?: ""),
                             style = MaterialTheme.typography.bodyLarge
                         )
                         OutlinedButton(
@@ -263,15 +242,14 @@ fun EmergencyDetailsScreen(
                                 val uri = Uri.parse("geo:${report.latitude},${report.longitude}?q=${report.latitude},${report.longitude}(ResQNet+SOS)")
                                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
                             },
-                            border = BorderStroke(1.dp, CardBorder),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(999.dp)
                         ) {
                             Icon(Icons.Default.Map, contentDescription = null, tint = BrandIndigo)
                             Spacer(Modifier.width(8.dp))
                             Text("Open in Maps", color = BrandIndigo)
                         }
                     } else {
-                        Text("GPS coordinates unavailable for this alert.", color = TextSecondary)
+                        Text("No GPS coordinates attached.", color = TextSecondary)
                     }
 
                     if (!report.s3AttachmentKey.isNullOrBlank()) {
@@ -283,12 +261,9 @@ fun EmergencyDetailsScreen(
             }
 
             if (report.ackStatus != AckStatus.NONE) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = GreenSoft),
-                    shape = RoundedCornerShape(20.dp)
-                ) {
+                Surface(color = GreenSoft, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Responder Status Confirmed", style = MaterialTheme.typography.titleMedium, color = ConnectedGreen)
+                        Text("Acknowledgement Confirmed", style = MaterialTheme.typography.titleMedium, color = ConnectedGreen)
                         InfoRow("Status", report.ackStatus.name)
                         InfoRow("Responder", report.ackBy ?: "Responder")
                         report.ackAtMs?.let { InfoRow("Updated", formatTimestamp(it)) }
@@ -300,13 +275,14 @@ fun EmergencyDetailsScreen(
             }
 
             if (report.localStatus != LocalDeliveryStatus.RESOLVED) {
-                SectionTitle("Responder Acknowledgement")
+                SectionTitle("Responder Actions")
                 OutlinedTextField(
                     value = responderNote,
                     onValueChange = { responderNote = it.take(300) },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Responder Note (relayed back to sender & AWS)") },
-                    placeholder = { Text("e.g. Ambulance unit dispatched, ETA 8 min") }
+                    label = { Text("Optional Responder Note") },
+                    placeholder = { Text("e.g. Ambulance dispatched, ETA 8 min") },
+                    shape = RoundedCornerShape(16.dp)
                 )
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -315,9 +291,9 @@ fun EmergencyDetailsScreen(
                             onClick = { onAcknowledge(report.id, responderNote) },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(52.dp),
+                                .height(50.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = WarningAmber, contentColor = Color.White),
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(999.dp)
                         ) {
                             Icon(Icons.Default.Check, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
@@ -329,9 +305,9 @@ fun EmergencyDetailsScreen(
                         onClick = { onResolve(report.id, responderNote) },
                         modifier = Modifier
                             .weight(1f)
-                            .height(52.dp),
+                            .height(50.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = ConnectedGreen, contentColor = Color.White),
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(999.dp)
                     ) {
                         Icon(Icons.Default.DoneAll, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
@@ -357,14 +333,13 @@ private fun RelayVisualChain(relayPath: List<String>) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(SubtleSurface)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(14.dp)
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp)
+                    .height(38.dp)
                     .padding(horizontal = 28.dp)
             ) {
                 val midY = size.height / 2f
@@ -403,7 +378,7 @@ private fun RelayVisualChain(relayPath: List<String>) {
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
                                 .background(if (reached) BrandIndigo else CardSurface),
                             contentAlignment = Alignment.Center
@@ -457,11 +432,13 @@ private fun TrackingStepRow(label: String, done: Boolean, activeColor: Color) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Screen 4 Reference ("History" + Smooth Curve Chart + Progress Ring Card + 3-Tile Bottom Grid):
+ */
 @Composable
 fun MessageHistoryScreen(
     reports: List<SosEntity>,
-    onQuickSos: () -> Unit,
+    onOpenCloudSync: () -> Unit,
     onOpenDetails: (String) -> Unit,
     onBack: (() -> Unit)? = null
 ) {
@@ -478,76 +455,82 @@ fun MessageHistoryScreen(
             "CRITICAL" -> report.priority >= 4
             "RELAYED" -> report.forwardedThroughRelay || report.forwardedToCount > 0 || report.hopCount > 1
             "PENDING_AWS" -> report.cloudStatus != CloudSyncStatus.SYNCED_TO_AWS
-            "RESOLVED" -> report.ackStatus == AckStatus.RESOLVED
             else -> true
         }
         matchesText && matchesFilter
     }
+
+    val totalAffected = reports.sumOf { it.peopleCount }
+    val totalInjured = reports.sumOf { it.injuredCount }
+    val deliveredCount = reports.count { it.localStatus.rank >= LocalDeliveryStatus.DELIVERED_TO_PEER.rank }
 
     Scaffold(
         containerColor = AppBackground,
         topBar = {
             ResQNetTopBar(
                 title = "History",
-                subtitle = "${reports.size} emergency report(s)",
-                onBack = onBack,
-                onQuickSos = onQuickSos
+                subtitle = "${reports.size} stored report(s)",
+                onBack = onBack
             )
         }
     ) { padding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Search category, sender, or message") },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp)
-            )
+            item {
+                SegmentedPillRow(
+                    items = listOf(
+                        "ALL" to "All",
+                        "CRITICAL" to "Critical",
+                        "RELAYED" to "Relayed",
+                        "PENDING_AWS" to "Pending"
+                    ),
+                    selectedKey = filterMode,
+                    onSelect = { filterMode = it }
+                )
+            }
 
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    "ALL" to "All",
-                    "CRITICAL" to "Critical",
-                    "RELAYED" to "Relayed",
-                    "PENDING_AWS" to "Pending AWS",
-                    "RESOLVED" to "Resolved"
-                ).forEach { (key, label) ->
-                    FilterChip(
-                        selected = filterMode == key,
-                        onClick = { filterMode = key },
-                        label = { Text(label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = BrandIndigo,
-                            selectedLabelColor = Color.White,
-                            containerColor = CardSurface,
-                            labelColor = TextPrimary
-                        )
-                    )
+            item {
+                SmoothTrendChartCard(reports = filtered)
+            }
+
+            item {
+                CloudSyncRingBanner(reports = reports, onClick = onOpenCloudSync)
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    StatTile("Affected", totalAffected.toString(), BrandIndigo, Modifier.weight(1f))
+                    StatTile("Injured", totalInjured.toString(), WarningAmber, Modifier.weight(1f))
+                    StatTile("Delivered", deliveredCount.toString(), ConnectedGreen, Modifier.weight(1f))
                 }
             }
 
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (filtered.isEmpty()) {
-                    item {
-                        EmptyPlaceholder(
-                            title = "No Matching Reports",
-                            subtitle = "Created, received, and relayed SOS reports stay safely saved in Room across restarts."
-                        )
-                    }
-                } else {
-                    items(filtered, key = { it.id }) { report ->
-                        SosReportCard(report = report, onClick = { onOpenDetails(report.id) })
-                    }
+            item {
+                CleanSearchPill(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Search category, sender, or note"
+                )
+            }
+
+            if (filtered.isEmpty()) {
+                item {
+                    EmptyPlaceholder(
+                        title = "No Matching Reports",
+                        subtitle = "Emergency reports stay safely saved locally across restarts."
+                    )
+                }
+            } else {
+                items(filtered, key = { it.id }) { report ->
+                    SosReportCard(report = report, onClick = { onOpenDetails(report.id) })
                 }
             }
         }

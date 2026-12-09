@@ -123,7 +123,7 @@ fun ResQNetNavGraph(
             if (currentRoute in bottomTabRoutes) {
                 NavigationBar(
                     containerColor = CardSurface,
-                    tonalElevation = 4.dp
+                    tonalElevation = 0.dp
                 ) {
                     val items = listOf(
                         Triple(homeRoute, "Home", Icons.Default.Home),
@@ -319,7 +319,6 @@ fun ResQNetNavGraph(
                     },
                     onDisconnectP2p = { viewModel.disconnectPeer() },
                     onReceiveDetectedBeacon = { viewModel.triggerReceiveFromBeaconAlert() },
-                    onQuickSos = { navController.navigate(Routes.CREATE_SOS) },
                     onOpenConnectionDetails = { navController.navigate(Routes.WIFI_DIRECT_CONNECTION) },
                     onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
                     onBack = null
@@ -355,7 +354,7 @@ fun ResQNetNavGraph(
             composable(Routes.MESSAGE_HISTORY) {
                 MessageHistoryScreen(
                     reports = reportsNewest,
-                    onQuickSos = { navController.navigate(Routes.CREATE_SOS) },
+                    onOpenCloudSync = { navController.navigate(Routes.CLOUD_SYNC_STATUS) },
                     onOpenDetails = { id -> navController.navigate(Routes.emergencyDetails(id)) },
                     onBack = null
                 )

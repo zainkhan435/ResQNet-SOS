@@ -5,7 +5,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val ResQNetLightColorScheme = lightColorScheme(
+private val ResQNetCleanLightScheme = lightColorScheme(
     primary = BrandIndigo,
     onPrimary = Color.White,
     primaryContainer = BrandSoft,
@@ -30,7 +30,7 @@ private val ResQNetLightColorScheme = lightColorScheme(
 @Composable
 fun ResQNetTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = ResQNetLightColorScheme,
+        colorScheme = ResQNetCleanLightScheme,
         typography = ResQNetTypography,
         content = content
     )

@@ -48,6 +48,7 @@ import com.resqnet.app.data.network.WifiDirectManager
 import com.resqnet.app.domain.model.CloudSyncStatus
 import com.resqnet.app.ui.components.ResQNetTopBar
 import com.resqnet.app.ui.components.SectionTitle
+import com.resqnet.app.ui.components.SoftCard
 import com.resqnet.app.ui.components.StatusPill
 import com.resqnet.app.ui.theme.AppBackground
 import com.resqnet.app.ui.theme.BrandBlue
@@ -126,7 +127,7 @@ fun DiagnosticsScreen(
                         },
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(containerColor = BrandIndigo),
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(999.dp)
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
@@ -144,7 +145,7 @@ fun DiagnosticsScreen(
                         },
                         modifier = Modifier.weight(1f),
                         border = BorderStroke(1.dp, CardBorder),
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(999.dp)
                     ) {
                         Icon(Icons.Default.Security, contentDescription = null, tint = BrandIndigo)
                         Spacer(Modifier.width(6.dp))
@@ -154,12 +155,8 @@ fun DiagnosticsScreen(
             }
 
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = CardSurface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    shape = RoundedCornerShape(20.dp)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SoftCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionTitle("Hardware & System Checks")
                         DiagRow(
                             label = "Wi-Fi Adapter",
@@ -227,12 +224,8 @@ fun DiagnosticsScreen(
             }
 
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = CardSurface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    shape = RoundedCornerShape(20.dp)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SoftCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionTitle("BLE Monitor, P2P, TCP, Room & AWS")
                         DiagRow(
                             label = "BLE Auto-Scan Status",

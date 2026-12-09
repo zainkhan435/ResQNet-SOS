@@ -26,17 +26,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -47,6 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +67,7 @@ import com.resqnet.app.ui.components.BleEmergencyDetectedBanner
 import com.resqnet.app.ui.components.EmptyPlaceholder
 import com.resqnet.app.ui.components.ResQNetTopBar
 import com.resqnet.app.ui.components.SectionTitle
+import com.resqnet.app.ui.components.SoftCard
 import com.resqnet.app.ui.components.StatTile
 import com.resqnet.app.ui.components.StatusPill
 import com.resqnet.app.ui.components.formatTimestamp
@@ -97,7 +97,6 @@ fun NearbyDevicesScreen(
     onConnectPeer: (String) -> Unit,
     onDisconnectP2p: () -> Unit,
     onReceiveDetectedBeacon: () -> Unit,
-    onQuickSos: () -> Unit,
     onOpenConnectionDetails: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onBack: (() -> Unit)? = null
@@ -117,17 +116,18 @@ fun NearbyDevicesScreen(
         }
     }
 
+    val allPermsOk = transport.hasP2pPermissions && (!bleEnabled || transport.hasBlePermissions)
+
     Scaffold(
         containerColor = AppBackground,
         topBar = {
             ResQNetTopBar(
-                title = "Nearby Devices",
-                subtitle = "Automatic BLE Beacons + Wi-Fi Direct",
+                title = "Nearby",
+                subtitle = "Automatic BLE Beacons & Wi-Fi Direct",
                 onBack = onBack,
-                onQuickSos = onQuickSos,
                 actions = {
                     IconButton(onClick = onOpenDiagnostics) {
-                        Icon(Icons.Default.BugReport, contentDescription = "Diagnostics", tint = BrandIndigo)
+                        Icon(Icons.Default.Tune, contentDescription = "Diagnostics", tint = TextPrimary)
                     }
                 }
             )
@@ -137,8 +137,8 @@ fun NearbyDevicesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (transport.bleDetectedBeacons.isNotEmpty()) {
                 item {
@@ -151,47 +151,20 @@ fun NearbyDevicesScreen(
                 }
             }
 
-            // 1. Hardware & Permission Checks
+            // Compact Radio Readiness Summary (only shows fix buttons when an item actually needs action)
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = CardSurface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    shape = RoundedCornerShape(20.dp)
-                ) {
+                SoftCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = if (transport.isWifiAdapterEnabled) Icons.Default.Wifi else Icons.Default.WifiOff,
-                                    contentDescription = null,
-                                    tint = if (transport.isWifiAdapterEnabled) ConnectedGreen else SosRed
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text("Wi-Fi Direct Radio", style = MaterialTheme.typography.titleMedium)
-                            }
+                            Text("Wi-Fi Direct", style = MaterialTheme.typography.titleMedium)
                             StatusPill(
                                 text = if (transport.isWifiAdapterEnabled) "ON" else "OFF",
                                 color = if (transport.isWifiAdapterEnabled) ConnectedGreen else SosRed
                             )
-                        }
-
-                        if (!transport.isWifiAdapterEnabled) {
-                            Text(
-                                text = "Wi-Fi must be switched ON to receive complete SOS messages via Wi-Fi Direct.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextSecondary
-                            )
-                            Button(
-                                onClick = { openWifiSettingsPanel(context) },
-                                colors = ButtonDefaults.buttonColors(containerColor = WarningAmber, contentColor = Color.White),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text("Open Wi-Fi Panel")
-                            }
                         }
 
                         Row(
@@ -199,16 +172,12 @@ fun NearbyDevicesScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Bluetooth, contentDescription = null, tint = BrandIndigo)
-                                Spacer(Modifier.width(8.dp))
-                                Text("BLE Emergency Monitor", style = MaterialTheme.typography.titleMedium)
-                            }
+                            Text("BLE Auto-Alert", style = MaterialTheme.typography.titleMedium)
                             StatusPill(
                                 text = when {
                                     !transport.bleSupported -> "UNSUPPORTED"
                                     !transport.isBluetoothEnabled -> "BT OFF"
-                                    transport.isBleScanning -> "ACTIVE"
+                                    transport.isBleScanning -> "SCANNING"
                                     else -> "READY"
                                 },
                                 color = when {
@@ -219,73 +188,57 @@ fun NearbyDevicesScreen(
                             )
                         }
 
-                        if (transport.bleSupported && !transport.isBluetoothEnabled) {
-                            OutlinedButton(
-                                onClick = {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
-                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        )
-                                    }
-                                },
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text("Enable Bluetooth for Auto BLE Alerts", color = BrandIndigo)
-                            }
-                        }
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Security, contentDescription = null, tint = BrandIndigo)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Nearby Permissions", style = MaterialTheme.typography.titleMedium)
-                            }
-                            val allGranted = transport.hasP2pPermissions && (!bleEnabled || transport.hasBlePermissions)
-                            StatusPill(
-                                text = if (allGranted) "GRANTED" else "ACTION NEEDED",
-                                color = if (allGranted) ConnectedGreen else WarningAmber
-                            )
+                            Text("Multi-Hop A → B → C Relay", style = MaterialTheme.typography.titleMedium)
+                            Switch(checked = relayEnabled, onCheckedChange = onToggleRelay)
                         }
 
-                        if (!transport.hasP2pPermissions || (bleEnabled && !transport.hasBlePermissions)) {
-                            Button(
-                                onClick = {
-                                    val req = (WifiDirectManager.missingRecommendedPermissions(context) +
-                                        BleDiscoveryManager.missingBlePermissions(context)).distinct()
-                                    permLauncher.launch(req.toTypedArray())
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = BrandIndigo),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text("Grant Nearby & BLE Permissions")
-                            }
-                        }
-
-                        if (!transport.isLocationServiceEnabled) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                                        "Location Services required by Android for discovery"
-                                    } else {
-                                        "System Location OFF (recommended on some devices)"
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) WarningAmber else TextSecondary,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedButton(onClick = { openLocationSettings(context) }, shape = RoundedCornerShape(12.dp)) {
-                                    Icon(Icons.Default.LocationOn, contentDescription = null, tint = BrandIndigo)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Location", color = BrandIndigo)
+                        if (!transport.isWifiAdapterEnabled ||
+                            (transport.bleSupported && !transport.isBluetoothEnabled) ||
+                            !allPermsOk ||
+                            (!transport.isLocationServiceEnabled && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                if (!transport.isWifiAdapterEnabled) {
+                                    OutlinedButton(onClick = { openWifiSettingsPanel(context) }, shape = RoundedCornerShape(999.dp)) {
+                                        Text("Enable Wi-Fi", color = WarningAmber)
+                                    }
+                                }
+                                if (transport.bleSupported && !transport.isBluetoothEnabled) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
+                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                )
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Text("Enable BT", color = BrandIndigo)
+                                    }
+                                }
+                                if (!allPermsOk) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val req = (WifiDirectManager.missingRecommendedPermissions(context) +
+                                                BleDiscoveryManager.missingBlePermissions(context)).distinct()
+                                            permLauncher.launch(req.toTypedArray())
+                                        },
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Text("Permissions", color = BrandIndigo)
+                                    }
+                                }
+                                if (!transport.isLocationServiceEnabled && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                    OutlinedButton(onClick = { openLocationSettings(context) }, shape = RoundedCornerShape(999.dp)) {
+                                        Text("Location", color = WarningAmber)
+                                    }
                                 }
                             }
                         }
@@ -293,49 +246,25 @@ fun NearbyDevicesScreen(
                 }
             }
 
-            // 2. Multi-hop Relay Participation Card
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = CardSurface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    shape = RoundedCornerShape(20.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.Share, contentDescription = null, tint = BrandIndigo)
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text("Multi-Hop A → B → C Relay", style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    text = "Automatically forwards unseen SOS/ACK & re-broadcasts BLE beacon",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = TextSecondary
-                                )
-                            }
-                        }
-                        Switch(checked = relayEnabled, onCheckedChange = onToggleRelay)
-                    }
-                }
-            }
-
-            // 3. Discovery Controls
+            // Screen 2 Style Action Row: Wide Primary CTA + Two Clean Icon Squares
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(50.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (transport.isDiscovering) BrushWarning() else PrimaryGradient)
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                if (transport.isDiscovering) {
+                                    Brush.linearGradient(listOf(WarningAmber, Color(0xFFB45309)))
+                                } else {
+                                    PrimaryGradient
+                                }
+                            )
                             .clickable {
                                 onRefreshEnvironment()
                                 if (WifiDirectManager.missingP2pPermissions(context).isNotEmpty()) {
@@ -357,16 +286,17 @@ fun NearbyDevicesScreen(
                             } else {
                                 Icon(Icons.Default.Search, contentDescription = null, tint = Color.White)
                             }
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (transport.isDiscovering) "Stop Scan" else "Discover Peers",
+                                text = if (transport.isDiscovering) "Stop Scanning" else "Discover Nearby Peers",
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     }
 
-                    OutlinedButton(
+                    SoftCard(
+                        modifier = Modifier.size(52.dp),
                         onClick = {
                             onRefreshEnvironment()
                             if (WifiDirectManager.missingP2pPermissions(context).isNotEmpty()) {
@@ -375,98 +305,95 @@ fun NearbyDevicesScreen(
                                 onRefreshPeers()
                             }
                         },
-                        modifier = Modifier.height(50.dp),
-                        border = BorderStroke(1.dp, CardBorder),
-                        shape = RoundedCornerShape(14.dp)
+                        cornerRadiusDp = 16
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = BrandIndigo)
-                        Spacer(Modifier.width(4.dp))
-                        Text("Refresh", color = BrandIndigo)
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh Peers", tint = BrandIndigo)
+                        }
+                    }
+
+                    SoftCard(
+                        modifier = Modifier.size(52.dp),
+                        onClick = onOpenConnectionDetails,
+                        cornerRadiusDp = 16
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Default.Hub,
+                                contentDescription = "TCP Session",
+                                tint = if (transport.isTcpReady) ConnectedGreen else BrandIndigo
+                            )
+                        }
                     }
                 }
             }
 
-            // 4. Connection Status Card
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = CardSurface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    border = if (transport.isTcpReady) BorderStroke(1.5.dp, ConnectedGreen) else null,
-                    shape = RoundedCornerShape(20.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = when {
-                                    transport.isTcpReady -> "TCP Linked (${transport.tcpConnectedPeers.size} peer)"
-                                    transport.isGroupFormed -> "P2P Group Active (${transport.role.name})"
-                                    else -> "Standby — No Peer Linked"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = if (transport.isTcpReady) ConnectedGreen else TextPrimary
-                            )
-                            Text(
-                                text = transport.autoTransferMessage ?: transport.lastTransportEvent,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextSecondary
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Live Link Banner (only when linked, transferring, or group active)
+            if (transport.isTcpReady || transport.isGroupFormed || !transport.autoTransferMessage.isNullOrBlank()) {
+                item {
+                    SoftCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = when {
+                                        transport.isTcpReady -> "TCP Linked (${transport.tcpConnectedPeers.size} peer)"
+                                        transport.isGroupFormed -> "P2P Group Active (${transport.role.name})"
+                                        else -> "Automatic Transfer"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (transport.isTcpReady) ConnectedGreen else BrandIndigo
+                                )
+                                Text(
+                                    text = transport.autoTransferMessage ?: transport.lastTransportEvent,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary
+                                )
+                            }
                             if (transport.isGroupFormed) {
                                 OutlinedButton(
                                     onClick = onDisconnectP2p,
-                                    border = BorderStroke(1.dp, SosRed.copy(alpha = 0.5f)),
-                                    shape = RoundedCornerShape(12.dp)
+                                    border = BorderStroke(1.dp, SosRed.copy(alpha = 0.4f)),
+                                    shape = RoundedCornerShape(999.dp)
                                 ) {
                                     Text("Disconnect", color = SosRed)
                                 }
                             }
-                            OutlinedButton(
-                                onClick = onOpenConnectionDetails,
-                                border = BorderStroke(1.dp, CardBorder),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text("Session", color = BrandIndigo)
-                            }
                         }
                     }
                 }
             }
 
-            // 5. Error Card with Retry
             if (!transport.lastError.isNullOrBlank()) {
                 item {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = SosRedSoft),
                         shape = RoundedCornerShape(20.dp)
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = SosRed)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Wi-Fi Direct Notice", style = MaterialTheme.typography.titleMedium, color = SosRed)
+                                Spacer(Modifier.width(10.dp))
+                                Text(transport.lastError, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                             }
-                            Text(transport.lastError, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = onRefreshPeers,
-                                    colors = ButtonDefaults.buttonColors(containerColor = SosRed),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Text("Retry Discovery")
-                                }
-                                OutlinedButton(
-                                    onClick = { openLocationSettings(context) },
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Text("Location", color = TextPrimary)
-                                }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = onRefreshPeers,
+                                colors = ButtonDefaults.buttonColors(containerColor = SosRed),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text("Retry")
                             }
                         }
                     }
@@ -480,8 +407,8 @@ fun NearbyDevicesScreen(
             if (transport.discoveredPeers.isEmpty()) {
                 item {
                     EmptyPlaceholder(
-                        title = if (transport.isDiscovering) "Scanning Nearby Devices..." else "No Wi-Fi Direct Peers Found",
-                        subtitle = "Android requires participating phones to keep Wi-Fi ON; if prompted by the system for a Wi-Fi Direct invitation, tap Accept once."
+                        title = if (transport.isDiscovering) "Scanning Nearby Devices..." else "No Wi-Fi Direct Peers Yet",
+                        subtitle = "BLE detects nearby SOS alerts automatically without pairing. Full payload exchange uses Wi-Fi Direct when peers are visible."
                     )
                 }
             } else {
@@ -494,56 +421,43 @@ fun NearbyDevicesScreen(
                 }
             }
 
-            if (bleEnabled) {
+            if (bleEnabled && transport.blePeers.isNotEmpty()) {
                 item {
                     SectionTitle("BLE Nearby Radar (${transport.blePeers.size})")
                 }
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = CardSurface),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Bluetooth, contentDescription = null, tint = BrandBlue)
-                                Spacer(Modifier.width(8.dp))
-                                Text(transport.bleStatusMessage, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                            }
-                            if (transport.bleSupported && transport.isBluetoothEnabled && !transport.hasBlePermissions) {
-                                OutlinedButton(
-                                    onClick = {
-                                        permLauncher.launch(BleDiscoveryManager.missingBlePermissions(context).toTypedArray())
-                                    },
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Text("Enable BLE Permission", color = BrandIndigo)
-                                }
-                            }
-                            transport.blePeers.forEach { ble ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (ble.isEmergencyBeacon) {
-                                                "🚨 ${ble.categoryLabel ?: "SOS"} [P${ble.priority}] • ${ble.senderTag}"
-                                            } else {
-                                                "${ble.deviceName} (${ble.senderTag.ifBlank { ble.deviceAddress }})"
-                                            },
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (ble.isEmergencyBeacon) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (ble.isEmergencyBeacon) SosRed else TextPrimary
-                                        )
-                                    }
-                                    StatusPill(
-                                        text = "${ble.rssi} dBm",
-                                        color = if (ble.isEmergencyBeacon) SosRed else BrandIndigo
+                items(transport.blePeers, key = { it.deviceAddress }) { ble ->
+                    SoftCard(modifier = Modifier.fillMaxWidth(), cornerRadiusDp = 18) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    Icons.Default.Bluetooth,
+                                    contentDescription = null,
+                                    tint = if (ble.isEmergencyBeacon) SosRed else BrandBlue
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = if (ble.isEmergencyBeacon) {
+                                            "🚨 ${ble.categoryLabel ?: "SOS"} [P${ble.priority}] • ${ble.senderTag}"
+                                        } else {
+                                            "${ble.deviceName} (${ble.senderTag.ifBlank { ble.deviceAddress }})"
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = if (ble.isEmergencyBeacon) SosRed else TextPrimary
                                     )
+                                    Text(ble.deviceAddress, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                                 }
                             }
+                            StatusPill(
+                                text = "${ble.rssi} dBm",
+                                color = if (ble.isEmergencyBeacon) SosRed else BrandIndigo
+                            )
                         }
                     }
                 }
@@ -553,24 +467,13 @@ fun NearbyDevicesScreen(
 }
 
 @Composable
-private fun BrushWarning() = androidx.compose.ui.graphics.Brush.linearGradient(
-    listOf(WarningAmber, Color(0xFFB45309))
-)
-
-@Composable
 private fun PeerCard(
     peer: DiscoveredPeer,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit
 ) {
     val isConnected = peer.statusLabel == "Connected"
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = CardSurface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = if (isConnected) BorderStroke(1.5.dp, ConnectedGreen) else null,
-        shape = RoundedCornerShape(20.dp)
-    ) {
+    SoftCard(modifier = Modifier.fillMaxWidth(), cornerRadiusDp = 20) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -591,8 +494,8 @@ private fun PeerCard(
             if (isConnected) {
                 OutlinedButton(
                     onClick = onDisconnect,
-                    border = BorderStroke(1.dp, SosRed.copy(alpha = 0.5f)),
-                    shape = RoundedCornerShape(12.dp)
+                    border = BorderStroke(1.dp, SosRed.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(999.dp)
                 ) {
                     Text("Disconnect", color = SosRed)
                 }
@@ -600,9 +503,9 @@ private fun PeerCard(
                 Button(
                     onClick = onConnect,
                     colors = ButtonDefaults.buttonColors(containerColor = BrandIndigo),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(999.dp)
                 ) {
-                    Icon(Icons.Default.Link, contentDescription = null)
+                    Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Connect")
                 }
@@ -624,12 +527,12 @@ fun WifiDirectConnectionScreen(
         containerColor = AppBackground,
         topBar = {
             ResQNetTopBar(
-                title = "Wi-Fi Direct & TCP Link",
-                subtitle = "Port 8888 Multi-Client Session",
+                title = "Wi-Fi Direct Link",
+                subtitle = "TCP Port 8888 Session",
                 onBack = onBack,
                 actions = {
                     IconButton(onClick = onOpenDiagnostics) {
-                        Icon(Icons.Default.BugReport, contentDescription = "Diagnostics", tint = BrandIndigo)
+                        Icon(Icons.Default.Tune, contentDescription = "Diagnostics", tint = TextPrimary)
                     }
                 }
             )
@@ -639,24 +542,19 @@ fun WifiDirectConnectionScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp)
+                .padding(horizontal = 20.dp, vertical = 12.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = CardSurface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                border = if (transport.isTcpReady) BorderStroke(1.5.dp, ConnectedGreen) else null,
-                shape = RoundedCornerShape(20.dp)
-            ) {
+            SoftCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Group & TCP Topology", style = MaterialTheme.typography.titleLarge)
+                    Text("Group & TCP Status", style = MaterialTheme.typography.titleLarge)
                     InfoRow("Wi-Fi Adapter", if (transport.isWifiAdapterEnabled) "ON" else "OFF")
                     InfoRow("Group Formed", if (transport.isGroupFormed) "YES" else "NO")
                     InfoRow("P2P Role", transport.role.name)
                     InfoRow("Group Owner IP", transport.groupOwnerIp ?: "Not assigned")
                     InfoRow("TCP Server (8888)", if (transport.tcpServerListening) "LISTENING" else "INACTIVE")
-                    InfoRow("Active TCP Sockets", "${transport.tcpConnectedPeers.size}")
+                    InfoRow("Active Sockets", "${transport.tcpConnectedPeers.size}")
                     InfoRow("Last Event", transport.lastTransportEvent)
                 }
             }
@@ -666,17 +564,17 @@ fun WifiDirectConnectionScreen(
                     onClick = onRefresh,
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = BrandIndigo),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(999.dp)
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("Refresh Info")
+                    Text("Refresh")
                 }
                 OutlinedButton(
                     onClick = onDisconnect,
                     modifier = Modifier.weight(1f),
                     border = BorderStroke(1.dp, SosRed.copy(alpha = 0.5f)),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(999.dp)
                 ) {
                     Icon(Icons.Default.LinkOff, contentDescription = null, tint = SosRed)
                     Spacer(Modifier.width(6.dp))
@@ -687,24 +585,19 @@ fun WifiDirectConnectionScreen(
             SectionTitle("Connected TCP Peers (${transport.tcpConnectedPeers.size})")
             if (transport.tcpConnectedPeers.isEmpty()) {
                 EmptyPlaceholder(
-                    title = "No Active TCP Peer Socket",
-                    subtitle = "Link Device A & C with Device B via Nearby Devices. Group Clients connect automatically to port 8888."
+                    title = "No Active TCP Socket",
+                    subtitle = "Link Device A & C with Device B via Nearby. Clients connect automatically to port 8888."
                 )
                 OutlinedButton(
                     onClick = onOpenNearby,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(999.dp)
                 ) {
-                    Text("Go to Nearby Devices", color = BrandIndigo)
+                    Text("Back to Nearby Devices", color = BrandIndigo)
                 }
             } else {
                 transport.tcpConnectedPeers.forEach { tcpPeer ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = CardSurface),
-                        border = BorderStroke(1.dp, ConnectedGreen.copy(alpha = 0.5f)),
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
+                    SoftCard(modifier = Modifier.fillMaxWidth(), cornerRadiusDp = 18) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 tcpPeer.displayName ?: "Peer (${tcpPeer.remoteIp})",
@@ -734,12 +627,12 @@ fun NetworkStatusScreen(
         containerColor = AppBackground,
         topBar = {
             ResQNetTopBar(
-                title = "Network & Relay Telemetry",
+                title = "Relay Telemetry",
                 subtitle = "BLE + Wi-Fi Direct + AWS Backhaul",
                 onBack = onBack,
                 actions = {
                     IconButton(onClick = onOpenDiagnostics) {
-                        Icon(Icons.Default.BugReport, contentDescription = "Diagnostics", tint = BrandIndigo)
+                        Icon(Icons.Default.Tune, contentDescription = "Diagnostics", tint = TextPrimary)
                     }
                 }
             )
@@ -749,7 +642,7 @@ fun NetworkStatusScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp),
+                .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -761,17 +654,14 @@ fun NetworkStatusScreen(
             }
 
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = CardSurface),
-                    shape = RoundedCornerShape(20.dp)
-                ) {
+                SoftCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         InfoRow("This Device", transport.thisDeviceName.ifBlank { "Android Device" })
                         InfoRow("Wi-Fi Adapter", if (transport.isWifiAdapterEnabled) "ON" else "OFF")
                         InfoRow("P2P Peers Found", "${transport.discoveredPeers.size}")
                         InfoRow("TCP Sockets", "${transport.tcpConnectedPeers.size}")
                         InfoRow("BLE Monitor", transport.bleStatusMessage)
-                        InfoRow("Internet Backhaul", if (isOnline) "Reachable (AWS Ready)" else "Offline")
+                        InfoRow("Internet Backhaul", if (isOnline) "Reachable" else "Offline")
                     }
                 }
             }
@@ -782,32 +672,26 @@ fun NetworkStatusScreen(
                         onClick = onOpenNearby,
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(containerColor = BrandIndigo),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(999.dp)
                     ) { Text("Nearby") }
-                    OutlinedButton(onClick = onOpenConnection, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                    OutlinedButton(onClick = onOpenConnection, modifier = Modifier.weight(1f), shape = RoundedCornerShape(999.dp)) {
                         Text("TCP Link", color = BrandIndigo)
-                    }
-                    OutlinedButton(onClick = onOpenDiagnostics, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
-                        Text("Diagnostics", color = BrandIndigo)
                     }
                 }
             }
 
-            item { SectionTitle("Recent Relay & Beacon Events") }
+            item { SectionTitle("Recent Events") }
 
             if (events.isEmpty()) {
                 item {
                     EmptyPlaceholder(
-                        title = "No Transport Events Logged",
+                        title = "No Events Logged",
                         subtitle = "Send, detect BLE beacons, or relay an SOS/ACK to see live packet events."
                     )
                 }
             } else {
                 items(events.take(25), key = { it.rowId }) { ev ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = CardSurface),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
+                    SoftCard(modifier = Modifier.fillMaxWidth(), cornerRadiusDp = 16) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(ev.direction, style = MaterialTheme.typography.labelMedium, color = BrandIndigo)
@@ -827,6 +711,6 @@ fun NetworkStatusScreen(
 fun InfoRow(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        Text(value, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = TextPrimary, fontWeight = FontWeight.Medium)
     }
 }
