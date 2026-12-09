@@ -11,7 +11,6 @@ import com.resqnet.app.data.repository.ResQNetRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 class AppContainer(private val application: Application) {
@@ -32,7 +31,6 @@ class AppContainer(private val application: Application) {
     init {
         scope.launch {
             connectivityObserver.isOnline
-                .distinctUntilChanged()
                 .collect { online ->
                     if (online && preferences.settings.value.autoCloudSyncEnabled) {
                         CloudSyncWorker.enqueue(application, immediateOnlyIfConnected = false)

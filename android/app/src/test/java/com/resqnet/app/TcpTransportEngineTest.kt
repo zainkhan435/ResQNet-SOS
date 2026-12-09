@@ -5,6 +5,7 @@ import com.resqnet.app.domain.model.AckStatus
 import com.resqnet.app.domain.model.EmergencyCategory
 import com.resqnet.app.domain.model.MessageType
 import com.resqnet.app.domain.model.ProtocolMessage
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -49,7 +50,7 @@ class TcpTransportEngineTest {
                 citizenEngine.status.first { it.connectedPeers.isNotEmpty() && it.connectedPeers[0].deviceId == "phone-b-responder" }
             }
 
-            val inboundOnResponder = async {
+            val inboundOnResponder = async(start = CoroutineStart.UNDISPATCHED) {
                 withTimeout(5000) {
                     responderEngine.inboundPackets.first { it.message.type == MessageType.SOS.name }
                 }
@@ -74,7 +75,7 @@ class TcpTransportEngineTest {
             val receivedSos = inboundOnResponder.await()
             assertEquals("sos-loopback-01", receivedSos.message.id)
 
-            val inboundOnCitizen = async {
+            val inboundOnCitizen = async(start = CoroutineStart.UNDISPATCHED) {
                 withTimeout(5000) {
                     citizenEngine.inboundPackets.first { it.message.type == MessageType.ACK.name }
                 }

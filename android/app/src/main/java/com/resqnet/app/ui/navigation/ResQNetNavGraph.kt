@@ -19,7 +19,6 @@ import com.resqnet.app.ui.screens.NearbyDevicesScreen
 import com.resqnet.app.ui.screens.NetworkStatusScreen
 import com.resqnet.app.ui.screens.ResponderDashboardScreen
 import com.resqnet.app.ui.screens.RoleSelectionScreen
-import com.resqnet.app.ui.screens.Routes
 import com.resqnet.app.ui.screens.SettingsScreen
 import com.resqnet.app.ui.screens.SosConfirmationScreen
 import com.resqnet.app.ui.screens.SplashScreen
