@@ -1,0 +1,264 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  ResQNet Serverless Emergency SOS Backend (API Gateway, Lambda, DynamoDB, SNS, CloudWatch).
+
+Parameters:
+  StageName:
+    Type: String
+    Default: v1
+    AllowedPattern: ^[a-zA-Z0-9]+$
+    Description: API Gateway stage name.
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: Optional verified test email for SNS emergency notifications (leave empty to skip subscription).
+  AllowedOrigin:
+    Type: String
+    Default: "*"
+    Description: CORS Allow-Origin header for the Cloud Operations Dashboard.
+
+Conditions:
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Timeout: 10
+    MemorySize: 256
+    Architectures:
+      - arm64
+
+Resources:
+  ReportsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-Reports"
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+        - AttributeName: entityType
+          AttributeType: S
+        - AttributeName: ts
+          AttributeType: N
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: ByTypeTsIndex
+          KeySchema:
+            - AttributeName: entityType
+              KeyType: HASH
+            - AttributeName: ts
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  EmergencyAlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "${AWS::StackName}-Alerts"
+      DisplayName: ResQNet Emergency Alerts
+
+  EmergencyAlertsEmailSub:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref EmergencyAlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  SosHandlerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-SosHandler"
+      RetentionInDays: 14
+
+  ResQNetApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub "${AWS::StackName}-Api"
+      StageName: !Ref StageName
+      EndpointConfiguration:
+        Type: REGIONAL
+      Cors:
+        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowHeaders: "'Content-Type,x-api-key,Authorization'"
+        AllowOrigin: !Sub "'${AllowedOrigin}'"
+      Auth:
+        ApiKeyRequired: true
+        UsagePlan:
+          CreateUsagePlan: PER_API
+          Description: Usage plan for ResQNet Android sync and Operations Dashboard
+          Quota:
+            Limit: 10000
+            Period: DAY
+          Throttle:
+            BurstLimit: 50
+            RateLimit: 25
+
+  SosHandlerFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: SosHandlerLogGroup
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-SosHandler"
+      CodeUri: src/sos_handler/
+      Handler: index.handler
+      Description: Validates and stores ResQNet v1 SOS and ACK messages idempotently.
+      Environment:
+        Variables:
+          REPORTS_TABLE_NAME: !Ref ReportsTable
+          ALERTS_TOPIC_ARN: !Ref EmergencyAlertsTopic
+          ALLOWED_ORIGIN: !Ref AllowedOrigin
+          METRIC_NAMESPACE: ResQNet/Cloud
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ReportsTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt EmergencyAlertsTopic.TopicName
+      Events:
+        HealthGet:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResQNetApi
+            Path: /health
+            Method: get
+            Auth:
+              ApiKeyRequired: false
+        SosPost:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResQNetApi
+            Path: /sos
+            Method: post
+        SosListGet:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResQNetApi
+            Path: /sos
+            Method: get
+        SosDetailGet:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResQNetApi
+            Path: /sos/{id}
+            Method: get
+        StatsGet:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ResQNetApi
+            Path: /stats
+            Method: get
+
+  LambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-LambdaErrors"
+      AlarmDescription: Triggers when SosHandler Lambda records errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref SosHandlerFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  Api5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-Api5xx"
+      AlarmDescription: Triggers when API Gateway returns 5XX server errors.
+      Namespace: AWS/ApiGateway
+      MetricName: 5XXError
+      Dimensions:
+        - Name: ApiName
+          Value: !Sub "${AWS::StackName}-Api"
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  CloudWatchOpsDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub "${AWS::StackName}-Operations"
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "x": 0, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "SOS Ingestion & Deduplication (Custom EMF Metrics)",
+                "region": "${AWS::Region}",
+                "stat": "Sum",
+                "period": 300,
+                "metrics": [
+                  ["ResQNet/Cloud", "SosCreated", "Service", "SosHandler"],
+                  [".", "SosDuplicateIgnored", ".", "."],
+                  [".", "AckApplied", ".", "."],
+                  [".", "ValidationError", ".", "."],
+                  [".", "SnsPublished", ".", "."]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "Lambda Invocations, Errors & Duration",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "metrics": [
+                  ["AWS/Lambda", "Invocations", "FunctionName", "${SosHandlerFunction}"],
+                  [".", "Errors", ".", ".", {"color": "#d62728"}],
+                  [".", "Duration", ".", ".", {"stat": "Average", "yAxis": "right"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 6, "width": 12, "height": 6,
+              "properties": {
+                "title": "API Gateway Requests & 4XX/5XX",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  ["AWS/ApiGateway", "Count", "ApiName", "${AWS::StackName}-Api"],
+                  [".", "4XXError", ".", "."],
+                  [".", "5XXError", ".", ".", {"color": "#d62728"}]
+                ]
+              }
+            }
+          ]
+        }
+
+Outputs:
+  ApiBaseUrl:
+    Description: Base HTTPS URL of the deployed ResQNet API Gateway stage
+    Value: !Sub "https://${ResQNetApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}"
+  ApiKeyId:
+    Description: API Gateway API Key ID (retrieve secret value with aws apigateway get-api-key --include-value)
+    Value: !Ref ResQNetApiApiKey
+  ReportsTableName:
+    Description: DynamoDB table storing ResQNet emergency reports
+    Value: !Ref ReportsTable
+  AlertsTopicArn:
+    Description: SNS topic ARN for ResQNet emergency notifications
+    Value: !Ref EmergencyAlertsTopic
+  LambdaFunctionName:
+    Description: Lambda function name
+    Value: !Ref SosHandlerFunction
+  DashboardUrl:
+    Description: AWS CloudWatch Dashboard console URL
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=${AWS::StackName}-Operations"

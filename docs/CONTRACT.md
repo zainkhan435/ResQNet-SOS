@@ -1,0 +1,163 @@
+# ResQNet — Versioned Message & API Contract (`v1`)
+
+This contract defines the single canonical JSON schema shared across:
+1. **Android Wi-Fi Direct TCP Transport** (newline-delimited JSON on port `8888`)
+2. **Android Room Database Persistence**
+3. **AWS API Gateway + Lambda + DynamoDB Backend**
+
+---
+
+## 1. Transport Framing (Offline TCP)
+
+- **Protocol:** TCP over Wi-Fi Direct IPv4 (`ServerSocket` / `Socket` on port `8888`)
+- **Framing:** Newline-Delimited JSON (**NDJSON**) — UTF-8 encoded single-line JSON object terminated by `\n` (`0x0A`).
+- **Max Frame Size:** `65,536` bytes (`64 KB`). Lines exceeding this limit are rejected to prevent memory exhaustion.
+- **Character Encoding:** UTF-8 without unescaped embedded newlines inside JSON strings.
+
+---
+
+## 2. Enumerations
+
+### 2.1 `type` (Message Type)
+| Value | Direction | Purpose |
+|---|---|---|
+| `"SOS"` | Citizen → Peers / Cloud | Emergency distress report |
+| `"ACK"` | Responder → Peers / Cloud | Emergency acknowledgement or resolution |
+| `"HELLO"` | Peer ↔ Peer | Link-level capability & device availability handshake |
+| `"HAVE"` | Peer ↔ Peer | Inventory of known `SOS`/`ACK` message IDs for delta sync |
+
+### 2.2 `cat` (Emergency Category — required for `SOS`)
+| Value | Description | Base Severity Weight |
+|---|---|---|
+| `"MEDICAL"` | Injury, unconsciousness, medical trauma | 5 (Critical) |
+| `"TRAPPED"` | Collapsed structure, flood entrapment, rescue needed | 5 (Critical) |
+| `"FIRE"` | Active fire, smoke hazard, explosion risk | 4 (High) |
+| `"SECURITY"` | Immediate physical threat, violence, hazardous site | 4 (High) |
+| `"SUPPLIES"` | Urgent water, food, shelter, power/insulin shortage | 2 (Moderate) |
+| `"OTHER"` | Other verified emergency needing assistance | 2 (Moderate) |
+
+### 2.3 `ackStatus` (Acknowledgement Status — required for `ACK`)
+| Value | Meaning |
+|---|---|
+| `"RESPONDER_ACK"` | A responder has received and acknowledged the SOS |
+| `"RESOLVED"` | Emergency incident has been resolved / closed |
+
+---
+
+## 3. Canonical JSON Envelope
+
+Every message uses the same versioned envelope (`v = 1`):
+
+```json
+{
+  "v": 1,
+  "id": "b7b6a0c4-4c6e-4f2d-9f31-18d9d7a64d12",
+  "type": "SOS",
+  "origin": "dev-a1b2c3d4",
+  "name": "Zayn Citizen",
+  "ts": 1765301400000,
+  "ttl": 3,
+  "prio": 5,
+  "cat": "TRAPPED",
+  "people": 4,
+  "injured": 2,
+  "text": "Water rising on 2nd floor near main gate, 2 injured.",
+  "loc": {
+    "lat": 24.8607,
+    "lng": 67.0011,
+    "acc": 12.5
+  },
+  "ref": null,
+  "ackStatus": null,
+  "haveIds": null
+}
+```
+
+### Field Reference
+
+| Field | Type | Required For | Constraints & Notes |
+|---|---|---|---|
+| `v` | `Int` | All | Must be `1` (reject unsupported future major versions or handle gracefully). |
+| `id` | `String` | All | Globally unique UUID v4 string (max 64 chars). Used for deduplication & idempotency. |
+| `type` | `String` | All | One of `SOS`, `ACK`, `HELLO`, `HAVE`. |
+| `origin` | `String` | All | Stable local device installation ID (non-empty, max 64 chars). |
+| `name` | `String?` | Optional | Human-readable device/sender label (max 64 chars). |
+| `ts` | `Long` | All | Creation time in UTC epoch milliseconds (`> 0`). |
+| `ttl` | `Int` | `SOS`, `ACK` | Remaining forwarding hops (`0..5`, default `3`). Decremented before relay; `0` stops forwarding. |
+| `prio` | `Int` | `SOS` | Priority/severity (`1..5`, where `5` = Critical). Optional/ignored on `HELLO`/`HAVE`. |
+| `cat` | `String?` | `SOS` | Required for `SOS`: `MEDICAL`, `TRAPPED`, `FIRE`, `SECURITY`, `SUPPLIES`, `OTHER`. |
+| `people` | `Int?` | `SOS` | Affected people count (`1..10000`, default `1`). |
+| `injured` | `Int?` | `SOS` | Injured people count (`0..10000`, `injured <= people` recommended, validated `>= 0`). |
+| `text` | `String?` | `SOS` / Optional `ACK` | Emergency description or responder note (non-blank for `SOS`, max 1000 chars). |
+| `loc` | `Location?` | Optional | `{ "lat": Double (-90..90), "lng": Double (-180..180), "acc": Float? }`. |
+| `ref` | `String?` | `ACK` | Required for `ACK`: must match original `SOS.id`. |
+| `ackStatus` | `String?` | `ACK` | Required for `ACK`: `RESPONDER_ACK` or `RESOLVED`. |
+| `haveIds` | `List<String>?` | `HAVE` | Required for `HAVE`: up to 200 known `SOS`/`ACK` `id` values. |
+
+---
+
+## 4. Examples by Message Type
+
+### 4.1 `HELLO`
+```json
+{"v":1,"id":"9d123e2a-1111-4444-8888-000000000001","type":"HELLO","origin":"dev-phone-b","name":"Responder Unit 1","ts":1765301401000,"ttl":0}
+```
+
+### 4.2 `HAVE`
+```json
+{"v":1,"id":"9d123e2a-1111-4444-8888-000000000002","type":"HAVE","origin":"dev-phone-b","name":"Responder Unit 1","ts":1765301402000,"ttl":0,"haveIds":["b7b6a0c4-4c6e-4f2d-9f31-18d9d7a64d12"]}
+```
+
+### 4.3 `SOS`
+```json
+{"v":1,"id":"b7b6a0c4-4c6e-4f2d-9f31-18d9d7a64d12","type":"SOS","origin":"dev-phone-a","name":"Citizen Phone A","ts":1765301405000,"ttl":3,"prio":5,"cat":"MEDICAL","people":2,"injured":1,"text":"Severe bleeding, trapped near west stairwell.","loc":{"lat":24.8607,"lng":67.0011,"acc":15.0}}
+```
+
+### 4.4 `ACK`
+```json
+{"v":1,"id":"c102f81b-2222-4a9c-9111-000000000099","type":"ACK","origin":"dev-phone-b","name":"Responder Unit 1","ts":1765301420000,"ttl":3,"ref":"b7b6a0c4-4c6e-4f2d-9f31-18d9d7a64d12","ackStatus":"RESPONDER_ACK","text":"Rescue team dispatched, stay on 2nd floor."}
+```
+
+---
+
+## 5. Deterministic Priority & Severity Calculation
+
+ResQNet uses a transparent, reproducible severity formula (`prio` `1..5`) so responders triage life-threatening emergencies first:
+
+- Base score from category:
+  - `TRAPPED`, `MEDICAL`: `4`
+  - `FIRE`, `SECURITY`: `3`
+  - `SUPPLIES`, `OTHER`: `2`
+- Modifiers:
+  - `+1` if `injured >= 1`
+  - `+1` if `people >= 5`
+- Clamped to `[1, 5]`.
+
+---
+
+## 6. Validation Rules
+
+1. `v` must equal `1`. Backward-compatible unknown JSON fields are ignored during deserialization (`ignoreUnknownKeys = true`).
+2. `id`, `origin`, and `type` must be non-blank strings.
+3. `ts` must be positive (`> 0`).
+4. `ttl` must be `>= 0` and `<= 5`.
+5. For `SOS`: `cat` must be valid enum, `people >= 1`, `injured >= 0`, `text` non-blank.
+6. For `ACK`: `ref` must be non-blank and `ackStatus` must be `RESPONDER_ACK` or `RESOLVED`.
+7. For `loc` (if present): `lat in -90.0..90.0`, `lng in -180.0..180.0`.
+8. Duplicate `id` values are never re-inserted as new alerts and never re-forwarded.
+
+---
+
+## 7. Local & Cloud State Machines
+
+### Local Delivery Lifecycle
+`QUEUED` → `SENT` → `DELIVERED` → `ACKNOWLEDGED` → `RESOLVED`
+
+- `QUEUED`: Saved locally in Room before P2P transmission.
+- `SENT`: Written to at least one active peer TCP socket.
+- `DELIVERED`: Peer confirmed receipt (via `HAVE` inventory or peer receipt).
+- `ACKNOWLEDGED`: Valid `ACK` (`RESPONDER_ACK`) received/applied for `id`.
+- `RESOLVED`: Valid `ACK` (`RESOLVED`) received/applied for `id`.
+
+### Cloud Synchronization Lifecycle
+`PENDING` → `SYNCING` → `SYNCED` (or `FAILED` → `SYNCING` on retry)

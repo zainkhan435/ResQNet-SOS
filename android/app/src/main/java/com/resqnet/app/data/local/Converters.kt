@@ -1,0 +1,45 @@
+package com.resqnet.app.data.local
+
+import androidx.room.TypeConverter
+import com.resqnet.app.domain.model.AckStatus
+import com.resqnet.app.domain.model.CloudSyncStatus
+import com.resqnet.app.domain.model.EmergencyCategory
+import com.resqnet.app.domain.model.LocalDeliveryStatus
+import com.resqnet.app.domain.model.MessageType
+
+class Converters {
+    @TypeConverter
+    fun fromMessageType(value: MessageType): String = value.name
+
+    @TypeConverter
+    fun toMessageType(value: String): MessageType =
+        MessageType.fromWire(value) ?: MessageType.SOS
+
+    @TypeConverter
+    fun fromCategory(value: EmergencyCategory): String = value.name
+
+    @TypeConverter
+    fun toCategory(value: String): EmergencyCategory =
+        EmergencyCategory.fromWire(value) ?: EmergencyCategory.OTHER
+
+    @TypeConverter
+    fun fromLocalStatus(value: LocalDeliveryStatus): String = value.name
+
+    @TypeConverter
+    fun toLocalStatus(value: String): LocalDeliveryStatus =
+        LocalDeliveryStatus.entries.firstOrNull { it.name == value } ?: LocalDeliveryStatus.QUEUED
+
+    @TypeConverter
+    fun fromAckStatus(value: AckStatus): String = value.name
+
+    @TypeConverter
+    fun toAckStatus(value: String): AckStatus =
+        AckStatus.fromWire(value) ?: AckStatus.NONE
+
+    @TypeConverter
+    fun fromCloudStatus(value: CloudSyncStatus): String = value.name
+
+    @TypeConverter
+    fun toCloudStatus(value: String): CloudSyncStatus =
+        CloudSyncStatus.entries.firstOrNull { it.name == value } ?: CloudSyncStatus.PENDING
+}

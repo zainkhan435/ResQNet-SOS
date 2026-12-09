@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ResQNet — Emergency Operations Cloud Dashboard</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="pulse-dot" id="statusDot"></div>
+      <div>
+        <h1>ResQNet Cloud Operations Center</h1>
+        <p class="subtitle">Offline-to-Cloud Disaster SOS Telemetry &amp; Responder Console</p>
+      </div>
+    </div>
+    <div class="mode-badge" id="modeBadge">DISCONNECTED — CONFIGURE API OR LOAD SYNTHETIC DEMO</div>
+  </header>
+
+  <main class="container">
+    <section class="card connection-panel">
+      <h2>AWS API Gateway Connection</h2>
+      <div class="form-row">
+        <label>
+          <span>API Base URL</span>
+          <input id="apiUrlInput" type="url" placeholder="https://xxxxxxxxxx.execute-api.us-east-1.amazonaws.com/v1" />
+        </label>
+        <label>
+          <span>API Key (x-api-key)</span>
+          <input id="apiKeyInput" type="password" placeholder="Stored only in browser sessionStorage" />
+        </label>
+        <div class="actions">
+          <button id="connectBtn" class="btn btn-primary">Connect &amp; Fetch Live AWS</button>
+          <button id="syntheticModeBtn" class="btn btn-amber">Load Synthetic Demo Data</button>
+          <button id="sendSyntheticLiveBtn" class="btn btn-danger" title="Sends a clearly marked synthetic drill SOS to your connected AWS API">Send Synthetic Drill to Live API</button>
+        </div>
+      </div>
+      <p id="connectionStatus" class="status-text">Enter your deployed API Gateway URL and API Key to query live DynamoDB emergency reports, or load clearly marked synthetic demonstration data.</p>
+    </section>
+
+    <section class="kpi-grid">
+      <div class="card kpi-card">
+        <span class="kpi-label">Total SOS Reports</span>
+        <strong class="kpi-value" id="kpiTotal">0</strong>
+      </div>
+      <div class="card kpi-card kpi-danger">
+        <span class="kpi-label">Active Unacknowledged</span>
+        <strong class="kpi-value" id="kpiActive">0</strong>
+      </div>
+      <div class="card kpi-card kpi-amber">
+        <span class="kpi-label">Responder Acknowledged</span>
+        <strong class="kpi-value" id="kpiAcked">0</strong>
+      </div>
+      <div class="card kpi-card kpi-green">
+        <span class="kpi-label">Resolved Incidents</span>
+        <strong class="kpi-value" id="kpiResolved">0</strong>
+      </div>
+      <div class="card kpi-card">
+        <span class="kpi-label">Affected People</span>
+        <strong class="kpi-value" id="kpiAffected">0</strong>
+      </div>
+      <div class="card kpi-card kpi-danger">
+        <span class="kpi-label">Reported Injured</span>
+        <strong class="kpi-value" id="kpiInjured">0</strong>
+      </div>
+    </section>
+
+    <section class="split-grid">
+      <div class="card">
+        <h2>Emergency Categories Breakdown</h2>
+        <div id="categoryBars" class="category-bars"></div>
+      </div>
+      <div class="card">
+        <h2>Filters &amp; Refresh</h2>
+        <div class="filter-controls">
+          <label>
+            <span>Category</span>
+            <select id="filterCategory">
+              <option value="">All Categories</option>
+              <option value="TRAPPED">TRAPPED</option>
+              <option value="MEDICAL">MEDICAL</option>
+              <option value="FIRE">FIRE</option>
+              <option value="SECURITY">SECURITY</option>
+              <option value="SUPPLIES">SUPPLIES</option>
+              <option value="OTHER">OTHER</option>
+            </select>
+          </label>
+          <label>
+            <span>Status</span>
+            <select id="filterStatus">
+              <option value="">All Statuses</option>
+              <option value="NONE">Unacknowledged</option>
+              <option value="RESPONDER_ACK">Acknowledged</option>
+              <option value="RESOLVED">Resolved</option>
+            </select>
+          </label>
+          <label class="checkbox-label">
+            <input id="autoRefreshChk" type="checkbox" />
+            <span>Auto-refresh every 15s (Live AWS only)</span>
+          </label>
+          <button id="refreshBtn" class="btn btn-secondary">Refresh Now</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="table-header">
+        <h2>Recent Emergency Reports</h2>
+        <span id="lastUpdatedText" class="muted">Not loaded</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Priority</th>
+              <th>Category</th>
+              <th>Status</th>
+              <th>Details &amp; Sender</th>
+              <th>People / Injured</th>
+              <th>Location</th>
+              <th>Reported Time (UTC)</th>
+            </tr>
+          </thead>
+          <tbody id="reportsTbody">
+            <tr><td colspan="7" class="empty-cell">No emergency reports loaded yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

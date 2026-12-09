@@ -1,0 +1,15 @@
+{
+  "name": "resqnet-sos-handler",
+  "version": "1.0.0",
+  "description": "AWS Lambda handler for ResQNet offline-first emergency SOS cloud sync",
+  "type": "module",
+  "main": "index.mjs",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.700.0",
+    "@aws-sdk/client-sns": "^3.700.0",
+    "@aws-sdk/lib-dynamodb": "^3.700.0"
+  }
+}

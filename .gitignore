@@ -1,0 +1,43 @@
+# Gradle / Android
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.iml
+.idea/
+captures/
+.navigation/
+.externalNativeBuild/
+.cxx/
+*.jks
+*.keystore
+signing.properties
+
+# Cloud / AWS / SAM
+.aws-sam/
+samconfig.toml
+*.env
+.env.*
+secrets/
+*.pem
+*.key
+aws-credentials*
+deployed-outputs.json
+
+# Node / Python
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# OS / Editors
+.DS_Store
+Thumbs.db
+*.log
+*.tmp

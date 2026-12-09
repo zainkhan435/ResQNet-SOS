@@ -1,0 +1,139 @@
+package com.resqnet.app.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import com.resqnet.app.domain.model.AckStatus
+import com.resqnet.app.domain.model.CloudSyncStatus
+import com.resqnet.app.domain.model.LocalDeliveryStatus
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SosDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(entity: SosEntity): Long
+
+    @Query("SELECT * FROM sos_reports ORDER BY priority DESC, createdAtMs DESC")
+    fun observeAllByPriority(): Flow<List<SosEntity>>
+
+    @Query("SELECT * FROM sos_reports ORDER BY createdAtMs DESC")
+    fun observeAllByNewest(): Flow<List<SosEntity>>
+
+    @Query("SELECT * FROM sos_reports WHERE id = :id LIMIT 1")
+    fun observeById(id: String): Flow<SosEntity?>
+
+    @Query("SELECT * FROM sos_reports WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): SosEntity?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM sos_reports WHERE id = :id)")
+    suspend fun exists(id: String): Boolean
+
+    @Query("SELECT id FROM sos_reports ORDER BY createdAtMs DESC LIMIT :limit")
+    suspend fun getRecentIds(limit: Int = 150): List<String>
+
+    @Query("SELECT * FROM sos_reports WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<String>): List<SosEntity>
+
+    @Query("SELECT * FROM sos_reports WHERE localStatus IN ('QUEUED', 'SENT') ORDER BY createdAtMs ASC")
+    suspend fun getPendingOutbound(): List<SosEntity>
+
+    @Query(
+        "SELECT * FROM sos_reports WHERE cloudStatus IN ('PENDING', 'FAILED') ORDER BY createdAtMs ASC"
+    )
+    suspend fun getPendingCloudSync(): List<SosEntity>
+
+    @Query(
+        "UPDATE sos_reports SET localStatus = :newStatus WHERE id = :id"
+    )
+    suspend fun updateLocalStatusRaw(id: String, newStatus: LocalDeliveryStatus)
+
+    @Transaction
+    suspend fun advanceLocalStatus(id: String, nextStatus: LocalDeliveryStatus): Boolean {
+        val current = getById(id) ?: return false
+        if (!current.localStatus.canAdvanceTo(nextStatus)) return false
+        updateLocalStatusRaw(id, nextStatus)
+        return true
+    }
+
+    @Query(
+        """
+        UPDATE sos_reports
+        SET ackStatus = :ackStatus,
+            ackMessageId = :ackMessageId,
+            ackBy = :ackBy,
+            ackNote = :ackNote,
+            ackAtMs = :ackAtMs,
+            localStatus = :localStatus,
+            cloudStatus = CASE WHEN cloudStatus = 'SYNCED' THEN 'PENDING' ELSE cloudStatus END
+        WHERE id = :sosId
+        """
+    )
+    suspend fun applyAckInternal(
+        sosId: String,
+        ackStatus: AckStatus,
+        ackMessageId: String,
+        ackBy: String?,
+        ackNote: String?,
+        ackAtMs: Long,
+        localStatus: LocalDeliveryStatus
+    )
+
+    @Transaction
+    suspend fun applyAckMonotonic(
+        sosId: String,
+        ackStatus: AckStatus,
+        ackMessageId: String,
+        ackBy: String?,
+        ackNote: String?,
+        ackAtMs: Long
+    ): Boolean {
+        val existing = getById(sosId) ?: return false
+        if (existing.ackStatus == AckStatus.RESOLVED && ackStatus != AckStatus.RESOLVED) {
+            return false
+        }
+        if (existing.ackStatus == ackStatus) {
+            return false
+        }
+        val targetLocal = when (ackStatus) {
+            AckStatus.RESPONDER_ACK ->
+                if (existing.localStatus.canAdvanceTo(LocalDeliveryStatus.ACKNOWLEDGED)) {
+                    LocalDeliveryStatus.ACKNOWLEDGED
+                } else existing.localStatus
+            AckStatus.RESOLVED -> LocalDeliveryStatus.RESOLVED
+            AckStatus.NONE -> existing.localStatus
+        }
+        applyAckInternal(sosId, ackStatus, ackMessageId, ackBy, ackNote, ackAtMs, targetLocal)
+        return true
+    }
+
+    @Query(
+        """
+        UPDATE sos_reports
+        SET cloudStatus = :status,
+            cloudError = :error,
+            cloudRetryCount = :retryCount,
+            lastCloudAttemptMs = :attemptMs,
+            syncedAtMs = COALESCE(:syncedAtMs, syncedAtMs)
+        WHERE id = :id
+        """
+    )
+    suspend fun updateCloudStatus(
+        id: String,
+        status: CloudSyncStatus,
+        error: String?,
+        retryCount: Int,
+        attemptMs: Long,
+        syncedAtMs: Long?
+    )
+
+    @Insert
+    suspend fun insertEvent(event: PeerEventEntity)
+
+    @Query("SELECT * FROM peer_events ORDER BY timestampMs DESC LIMIT :limit")
+    fun observeRecentEvents(limit: Int = 100): Flow<List<PeerEventEntity>>
+
+    @Query("DELETE FROM sos_reports WHERE id LIKE 'demo-%'")
+    suspend fun deleteSyntheticDemos()
+}
