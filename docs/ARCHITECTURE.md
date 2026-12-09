@@ -4,9 +4,10 @@
 
 **ResQNet** (*Offline Emergency SOS Communication System*) enables citizens and emergency responders to exchange critical SOS alerts and acknowledgements between nearby Android devices **without mobile networks, internet access, or existing Wi-Fi routers**. Once any device regains internet connectivity, locally stored reports automatically synchronize to an AWS serverless backend for centralized persistence, responder visibility, alerting, and monitoring.
 
-### Core Architectural Principle: Strict Decoupling
-- **Offline Plane (Zero Internet Dependency):** UI → ViewModel → Repository → Room Database + Wi-Fi Direct (`WifiP2pManager`) + NDJSON TCP Sockets (`Port 8888`).
-- **Cloud Plane (Eventual Consistency):** Room Pending Queue → `ConnectivityManager` + `WorkManager` → HTTPS API Gateway → AWS Lambda → DynamoDB + Amazon SNS + CloudWatch + Cloud Ops Dashboard.
+### Core Architectural Principle: Dual-Radio Offline + Cloud Decoupling
+- **BLE Zero-Pairing Alerting Layer:** Device A broadcasts a compact 18-byte non-PII BLE emergency beacon (`0xFE99`); Device B detects it automatically in foreground or background service (`ResQNetMeshService`), rings `RESQNET EMERGENCY ALERT`, and starts Wi-Fi Direct discovery.
+- **Offline Data & Relay Plane (Zero Internet Dependency):** UI → ViewModel → Repository → Room Database v4 + Wi-Fi Direct (`WifiP2pManager`) + NDJSON TCP Sockets (`Port 8888`) supporting Device A → Device B → Device C relay.
+- **Cloud Plane (Eventual Consistency, 7 AWS Services):** Room Pending Queue → `ConnectivityManager` + `WorkManager` → HTTPS API Gateway (optional Cognito Bearer + API Key) → AWS Lambda → DynamoDB + Amazon S3 + Amazon SNS + CloudWatch + Live Ops Dashboard.
 
 Neither plane blocks the other. An offline SOS is immediately persisted locally and transmitted over Wi-Fi Direct even in Airplane Mode (with Wi-Fi enabled).
 
@@ -69,15 +70,16 @@ flowchart TD
 | Layer | Technology | Why Selected |
 |---|---|---|
 | **Language** | Kotlin 2.0 + Coroutines + Flow | Structured concurrency prevents main-thread blocking on sockets/DB; reactive `StateFlow` drives Compose UI automatically. |
-| **UI Framework** | Jetpack Compose + Material 3 | Declarative, responsive emergency UI with dark-navy/high-contrast SOS styling and reusable status components. |
-| **Local Persistence** | Room Database (SQLite) | Compile-time verified SQL, schema migrations, reactive `Flow` queries, atomic duplicate suppression via unique `messageId` PK. |
-| **Offline Discovery** | Android Wi-Fi Direct (`WifiP2pManager`) | Peer-to-peer Wi-Fi without router, SIM card, or Bluetooth; substantially higher range and throughput than BLE for structured JSON + multi-client GO sessions. |
-| **Offline Transport** | Persistent Bidirectional TCP (`Port 8888`, NDJSON) | Reliable ordered delivery over P2P IP link (`192.168.49.1`). Persistent socket solves Wi-Fi Direct asymmetric IP visibility (GC connects to GO, both read/write). |
-| **Background Execution** | Android Foreground Service (`connectedDevice`) | Prevents Android Doze/background process freezing from severing TCP sockets or P2P sessions during emergency demos. |
-| **Cloud Sync** | `WorkManager` (`NetworkType.CONNECTED` + Exponential Backoff) | OS-guaranteed execution when internet returns, even after app restart; battery-aware and idempotent. |
-| **Cloud API** | Amazon API Gateway (HTTP/REST) | Managed TLS/HTTPS termination, request throttling, API-key access control, CORS for dashboard. |
-| **Cloud Compute** | AWS Lambda (Node.js 22.x) | Zero idle cost, automatic scaling during disaster traffic spikes, strict schema validation and idempotency logic. |
-| **Cloud Storage** | Amazon DynamoDB (On-Demand) | Single-digit millisecond writes, conditional `attribute_not_exists(id)` for idempotent deduplication, zero server maintenance. |
+| **UI Framework** | Jetpack Compose + Material 3 | Minimalist white/light-grey healthcare UI with purple-blue gradients (`#6366F1` → `#2563EB`), exclusive emergency red for SOS/alerts, and 4-tab navigation. |
+| **Local Persistence** | Room Database v4 (SQLite) | Compile-time verified SQL, schema migrations (`1->2->3->4`), reactive `Flow` queries, UUID deduplication, and 8-milestone tracking (`beaconBroadcasted`, `detectedViaBle`). |
+| **Zero-Pairing Alerts** | Android BLE (`0xFE99`) | Compact 18-byte Service Data beacon broadcasts SOS alerts & triggers instant sound/vibration notifications without prior Wi-Fi/BT pairing. |
+| **Offline Discovery & Relay** | Android Wi-Fi Direct (`WifiP2pManager`) | Peer-to-peer Wi-Fi without router or cellular signal; supports Device A → Device B → Device C relay within TTL/expiration bounds. |
+| **Offline Transport** | Persistent Bidirectional TCP (`Port 8888`, NDJSON) | Reliable ordered delivery over P2P IP link (`192.168.49.1`) with `HAVE` delta sync & retry queue. |
+| **Background Execution** | Android Foreground Service (`connectedDevice`) | Sustains filtered BLE emergency monitoring and Wi-Fi Direct sockets with screen off (subject to OS force-stop / battery optimization). |
+| **Cloud Sync** | `WorkManager` (`NetworkType.CONNECTED` + Exponential Backoff) | OS-guaranteed execution when internet returns, uploading JSON reports and optional S3 photos. |
+| **Cloud API & Auth** | Amazon API Gateway + Amazon Cognito | Managed TLS/HTTPS termination, API key Usage Plan, and optional Cognito responder sign-in. |
+| **Cloud Compute** | AWS Lambda (Node.js 22.x) | Zero idle cost, schema validation, idempotency, and presigned S3 upload/download generation. |
+| **Cloud Storage & Media** | Amazon DynamoDB + Amazon S3 | DynamoDB conditional `attribute_not_exists(id)` deduplication + S3 scene attachment bucket (30-day expiry). |
 | **Notifications** | Amazon SNS | Decoupled fan-out to verified email/SMS test subscribers without coupling Lambda to notification delivery retries. |
 | **Observability** | Amazon CloudWatch | Structured JSON logs, custom ingestion/error metrics, and alarms for API 5xx / Lambda errors. |
 

@@ -10,7 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [SosEntity::class, PeerEventEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -42,6 +42,13 @@ abstract class ResQNetDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sos_reports ADD COLUMN beaconBroadcasted INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sos_reports ADD COLUMN detectedViaBle INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var instance: ResQNetDatabase? = null
 
@@ -52,7 +59,7 @@ abstract class ResQNetDatabase : RoomDatabase() {
                     ResQNetDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }

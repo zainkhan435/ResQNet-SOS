@@ -96,3 +96,29 @@ Android's standard Wi-Fi Direct (`WifiP2pManager`) allows one active Group Owner
 2. Physically carry **Device B** into range of **Device C**, and connect **Device B <-> Device C**.
 3. Upon TCP socket handshake (and every 15s while connected), Device B's store-and-forward retry engine (`retryPendingOutboundOverTcp`) automatically forwards unacknowledged, non-expired SOS records with `ttl > 1` to Device C, updating **Forwarded Through Relay** and **`reachedDevices`**.
 4. **Duplicate & Loop Check:** Sending the same SOS again or reconnecting A <-> B suppresses duplicates via the UUID `id` primary key and `relayPath` loop detection.
+
+---
+
+## 5. Automatic BLE Notification & End-to-End Physical Acceptance Tests (Tests 1–6)
+
+Before starting, open **ResQNet -> Profile & Settings -> Battery** on all 3 phones and allow unrestricted background operation (recommended for reliable screen-off BLE scanning). Turn **Bluetooth ON**, **Wi-Fi ON** (disconnected from any internet router), and **Mobile Data OFF**.
+
+1. **TEST 1 (Automatic BLE Emergency Alert Without Manual Connection):**
+   - Device B stays on Home or locked screen (do NOT open Nearby Devices or pair anything manually).
+   - Device A sends an SOS -> confirms BLE broadcast starts (`Beacon Broadcast`).
+   - **Expected:** Device B automatically sounds/vibrates and displays `RESQNET EMERGENCY ALERT` notification with category, priority, beacon tag, and timestamp.
+2. **TEST 2 (Tap Notification to Receive Complete SOS):**
+   - Tap the `RESQNET EMERGENCY ALERT` notification on Device B (accept the one-tap Android Wi-Fi Direct system dialog if OS displays it).
+   - **Expected:** Device B navigates to Nearby Devices, auto-links over Wi-Fi Direct TCP, retrieves and saves the complete SOS (`BLE Detected` + `Delivered to Peer`), and records it in Room History.
+3. **TEST 3 (Device A -> B -> C Multi-Hop Relay):**
+   - Device C has Bluetooth & Wi-Fi ON with ResQNet running.
+   - **Expected:** Device B relays both the BLE beacon (`isRelayed=true`) and full SOS payload over TCP to Device C, updating `relayPath = [A, B, C]`.
+4. **TEST 4 (No Internet Operation):**
+   - Mobile data/router internet remains OFF on A, B, and C.
+   - **Expected:** All Room saves, BLE notifications, Wi-Fi Direct transfers, and relay forwarding continue operating cleanly while Cloud Sync shows `Pending AWS Sync`.
+5. **TEST 5 (Automatic AWS Synchronization on Internet Return):**
+   - Re-enable internet on A, B, or C.
+   - **Expected:** WorkManager triggers `PENDING -> SYNCING -> SYNCED_TO_AWS`, DynamoDB records `relayPath` / `reachedDevices`, S3 stores optional photo attachments, and SNS notifies verified test subscribers.
+6. **TEST 6 (Disconnect & Reconnect Retry Without Duplicates):**
+   - Disconnect Wi-Fi Direct while Device A has an unacknowledged SOS, then reconnect A <-> B later.
+   - **Expected:** Pending SOS transfers cleanly without creating duplicate rows on B/C/AWS.

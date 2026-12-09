@@ -44,6 +44,9 @@ class AppContainer(private val application: Application) {
             repository.attachService(meshController)
         }
         scope.launch {
+            repository.syncActiveEmergencyBeacons()
+        }
+        scope.launch {
             connectivityObserver.isOnline.collect { online ->
                 if (online && preferences.settings.value.autoCloudSyncEnabled) {
                     CloudSyncWorker.enqueue(application, immediateOnlyIfConnected = false)

@@ -22,11 +22,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.WifiTethering
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -46,13 +44,13 @@ import androidx.compose.ui.unit.dp
 import com.resqnet.app.domain.model.UserRole
 import com.resqnet.app.ui.navigation.Routes
 import com.resqnet.app.ui.theme.AppBackground
-import com.resqnet.app.ui.theme.CardBorder
+import com.resqnet.app.ui.theme.BrandIndigo
+import com.resqnet.app.ui.theme.BrandSoft
 import com.resqnet.app.ui.theme.CardSurface
 import com.resqnet.app.ui.theme.ConnectedGreen
+import com.resqnet.app.ui.theme.PrimaryGradient
 import com.resqnet.app.ui.theme.SosRed
 import com.resqnet.app.ui.theme.SosRedSoft
-import com.resqnet.app.ui.theme.TealPrimary
-import com.resqnet.app.ui.theme.TealSoft
 import com.resqnet.app.ui.theme.TextPrimary
 import com.resqnet.app.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
@@ -64,7 +62,7 @@ fun SplashScreen(
     onDone: (route: String) -> Unit
 ) {
     LaunchedEffect(onboardingCompleted, savedRole) {
-        delay(800)
+        delay(650)
         val next = when {
             !onboardingCompleted -> Routes.WELCOME
             savedRole == UserRole.RESPONDER -> Routes.RESPONDER_DASHBOARD
@@ -79,22 +77,22 @@ fun SplashScreen(
             .background(CardSurface),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(28.dp)) {
             Box(
                 modifier = Modifier
-                    .size(96.dp)
-                    .clip(CircleShape)
-                    .background(TealSoft),
+                    .size(92.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(PrimaryGradient),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.MedicalServices,
                     contentDescription = "ResQNet",
-                    tint = TealPrimary,
-                    modifier = Modifier.size(48.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(46.dp)
                 )
             }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(22.dp))
             Text(
                 text = "ResQNet",
                 style = MaterialTheme.typography.headlineLarge,
@@ -102,7 +100,7 @@ fun SplashScreen(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Offline Emergency SOS & Multi-Hop Relay Network",
+                text = "Zero-Internet Emergency SOS & Multi-Hop Relay",
                 style = MaterialTheme.typography.bodyLarge,
                 color = TextSecondary,
                 textAlign = TextAlign.Center
@@ -123,58 +121,64 @@ fun WelcomeScreen(onContinue: () -> Unit) {
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(TealSoft),
+                        .size(62.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(PrimaryGradient),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.MedicalServices, contentDescription = null, tint = TealPrimary, modifier = Modifier.size(34.dp))
+                    Icon(Icons.Default.MedicalServices, contentDescription = null, tint = Color.White, modifier = Modifier.size(32.dp))
                 }
                 Spacer(Modifier.height(18.dp))
                 Text(
-                    text = "Emergency Help Even Without Signal",
+                    text = "Offline Help When Networks Fail",
                     style = MaterialTheme.typography.headlineLarge,
                     color = TextPrimary
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "ResQNet exchanges distress reports directly between nearby phones over Wi-Fi Direct and relays across Device A → B → C with zero mobile data.",
+                    text = "ResQNet detects nearby emergencies automatically via BLE beacons and delivers complete SOS alerts across Device A → B → C using Wi-Fi Direct.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = TextSecondary
                 )
                 Spacer(Modifier.height(22.dp))
                 FeatureCard(
-                    icon = Icons.Default.WifiTethering,
-                    title = "Zero-Internet Wi-Fi Direct + BLE Radar",
-                    description = "Discovers participating nearby devices directly and transfers SOS alerts reliably over TCP port 8888."
+                    icon = Icons.Default.NotificationsActive,
+                    title = "Automatic BLE Emergency Alerts",
+                    description = "Nearby ResQNet phones receive an instant emergency alert notification without manual pairing."
                 )
                 Spacer(Modifier.height(12.dp))
                 FeatureCard(
                     icon = Icons.Default.Share,
-                    title = "Device A → B → C Relay & Acknowledgements",
-                    description = "Intermediate phones safely store and forward unseen emergencies with hop tracking and duplicate prevention."
+                    title = "Device A → B → C Wi-Fi Direct Relay",
+                    description = "Transfers full SOS details over TCP port 8888 and forwards unseen messages safely within hop limits."
                 )
                 Spacer(Modifier.height(12.dp))
                 FeatureCard(
                     icon = Icons.Default.CloudDone,
-                    title = "Automatic AWS Synchronization",
-                    description = "When internet returns, queued reports and optional photo attachments sync automatically to AWS."
+                    title = "7-Service AWS Cloud Sync",
+                    description = "Pending reports & scene photos sync automatically to AWS when internet connectivity returns."
                 )
             }
 
             Spacer(Modifier.height(24.dp))
-            Button(
-                onClick = onContinue,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = TealPrimary, contentColor = Color.White),
-                shape = RoundedCornerShape(14.dp)
+                    .height(56.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(PrimaryGradient)
+                    .clickable(onClick = onContinue),
+                contentAlignment = Alignment.Center
             ) {
-                Text("Continue to Role Selection", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "Get Started",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }
@@ -186,18 +190,17 @@ private fun FeatureCard(icon: ImageVector, title: String, description: String) {
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = CardSurface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = BorderStroke(1.dp, CardBorder),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(18.dp)
     ) {
         Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(TealSoft),
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(BrandSoft),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = TealPrimary, modifier = Modifier.size(22.dp))
+                Icon(icon, contentDescription = null, tint = BrandIndigo, modifier = Modifier.size(22.dp))
             }
             Spacer(Modifier.width(14.dp))
             Column {
@@ -223,22 +226,22 @@ fun RoleSelectionScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
-                text = "Select Your Role",
+                text = "Choose Primary Mode",
                 style = MaterialTheme.typography.headlineMedium,
                 color = TextPrimary
             )
             Text(
-                text = "Every ResQNet phone can send, receive, and relay emergency messages. Switch roles anytime in Home or Profile.",
+                text = "Every ResQNet phone automatically scans BLE beacons and can send, receive, and relay emergency reports.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = TextSecondary
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
 
             RoleCard(
                 title = "Citizen / Victim",
-                subtitle = "Send high-priority emergency SOS reports with location and track A → B → C delivery.",
+                subtitle = "Trigger instant SOS + BLE emergency beacon with GPS location and track relay delivery.",
                 icon = Icons.Default.Person,
                 accent = SosRed,
                 softTint = SosRedSoft,
@@ -247,11 +250,11 @@ fun RoleSelectionScreen(
             )
 
             RoleCard(
-                title = "First Responder / Volunteer",
-                subtitle = "Receive priority SOS alerts, act as a relay node, and send RESPONDER_ACK / RESOLVED updates.",
+                title = "First Responder / Relay Node",
+                subtitle = "Prioritize nearby SOS alerts, receive full messages, relay to Device C, and send RESPONDER_ACK / RESOLVED.",
                 icon = Icons.Default.LocalHospital,
-                accent = TealPrimary,
-                softTint = TealSoft,
+                accent = BrandIndigo,
+                softTint = BrandSoft,
                 isSelected = currentRole == UserRole.RESPONDER,
                 onClick = { onSelectRole(UserRole.RESPONDER) }
             )
@@ -275,8 +278,8 @@ private fun RoleCard(
             .clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = CardSurface),
         elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 4.dp else 2.dp),
-        border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) accent else CardBorder),
-        shape = RoundedCornerShape(18.dp)
+        border = if (isSelected) BorderStroke(1.5.dp, accent) else null,
+        shape = RoundedCornerShape(20.dp)
     ) {
         Row(modifier = Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -286,7 +289,7 @@ private fun RoleCard(
                     .background(softTint),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(30.dp))
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(28.dp))
             }
             Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -295,7 +298,7 @@ private fun RoleCard(
                 Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                 if (isSelected) {
                     Spacer(Modifier.height(6.dp))
-                    Text("Currently Active", style = MaterialTheme.typography.labelMedium, color = ConnectedGreen)
+                    Text("Selected", style = MaterialTheme.typography.labelMedium, color = ConnectedGreen)
                 }
             }
         }

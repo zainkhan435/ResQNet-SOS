@@ -1,6 +1,7 @@
 package com.resqnet.app.data.network
 
 import android.net.wifi.p2p.WifiP2pDevice
+import com.resqnet.app.domain.model.BleEmergencyDetection
 
 enum class P2pConnectionRole {
     NONE,
@@ -67,14 +68,18 @@ data class MeshTransportState(
     val lastFailureCode: Int? = null,
     val foregroundServiceRunning: Boolean = false,
     val diagnosticLogs: List<String> = emptyList(),
-    // Optional BLE discovery telemetry
+    // Automatic BLE beacon detection & nearby radar
     val bleSupported: Boolean = false,
     val isBluetoothEnabled: Boolean = false,
     val hasBlePermissions: Boolean = false,
     val isBleScanning: Boolean = false,
     val isBleAdvertising: Boolean = false,
     val blePeers: List<BlePeer> = emptyList(),
-    val bleStatusMessage: String = "BLE standby"
+    val bleDetectedBeacons: List<BleEmergencyDetection> = emptyList(),
+    val activeBroadcastBeaconCount: Int = 0,
+    val bleStatusMessage: String = "BLE standby",
+    val autoTransferMessage: String? = null,
+    val isBatteryOptimizationIgnored: Boolean = true
 ) {
     val isTcpReady: Boolean
         get() = tcpConnectedPeers.isNotEmpty()

@@ -5,14 +5,14 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val HealthcareEmergencyColorScheme = lightColorScheme(
-    primary = TealPrimary,
+private val ResQNetLightColorScheme = lightColorScheme(
+    primary = BrandIndigo,
     onPrimary = Color.White,
-    primaryContainer = TealSoft,
-    onPrimaryContainer = Color(0xFF0F766E),
-    secondary = ConnectedGreen,
+    primaryContainer = BrandSoft,
+    onPrimaryContainer = BrandPurple,
+    secondary = BrandBlue,
     onSecondary = Color.White,
-    secondaryContainer = GreenSoft,
+    secondaryContainer = BlueSoft,
     tertiary = WarningAmber,
     tertiaryContainer = AmberSoft,
     error = SosRed,
@@ -30,7 +30,7 @@ private val HealthcareEmergencyColorScheme = lightColorScheme(
 @Composable
 fun ResQNetTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = HealthcareEmergencyColorScheme,
+        colorScheme = ResQNetLightColorScheme,
         typography = ResQNetTypography,
         content = content
     )

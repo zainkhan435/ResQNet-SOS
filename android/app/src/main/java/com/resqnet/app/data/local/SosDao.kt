@@ -72,6 +72,17 @@ interface SosDao {
     @Query("UPDATE sos_reports SET s3AttachmentKey = :key WHERE id = :id")
     suspend fun updateAttachmentKey(id: String, key: String)
 
+    @Query("UPDATE sos_reports SET beaconBroadcasted = 1 WHERE id = :id")
+    suspend fun markBeaconBroadcasted(id: String)
+
+    @Query("UPDATE sos_reports SET detectedViaBle = 1 WHERE id = :id")
+    suspend fun markDetectedViaBle(id: String)
+
+    @Query(
+        "SELECT * FROM sos_reports WHERE ackStatus != 'RESOLVED' AND expiresAtMs > :nowMs AND (isMine = 1 OR ttl > 0) ORDER BY priority DESC, createdAtMs DESC LIMIT 5"
+    )
+    suspend fun getActiveSosForBeacon(nowMs: Long = System.currentTimeMillis()): List<SosEntity>
+
     @Transaction
     suspend fun recordReachedDevices(id: String, deviceLabels: List<String>, viaRelay: Boolean = false): Boolean {
         val current = getById(id) ?: return false

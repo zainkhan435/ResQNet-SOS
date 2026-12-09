@@ -12,6 +12,9 @@ import com.resqnet.app.data.remote.CloudApiClient
 import com.resqnet.app.data.remote.CloudCallResult
 import com.resqnet.app.data.remote.CloudSyncWorker
 import com.resqnet.app.domain.model.AckStatus
+import com.resqnet.app.domain.model.BleBeaconBroadcastSpec
+import com.resqnet.app.domain.model.BleEmergencyBeaconCodec
+import com.resqnet.app.domain.model.BleEmergencyDetection
 import com.resqnet.app.domain.model.CloudSyncStatus
 import com.resqnet.app.domain.model.EmergencyCategory
 import com.resqnet.app.domain.model.GeoLocation
@@ -29,6 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 data class SyncRunOutcome(
     val syncedCount: Int,
@@ -47,6 +51,10 @@ interface MeshTransportBridge {
     fun refreshConnectionInfo()
     fun broadcast(message: ProtocolMessage, excludeSocketId: String? = null, isForward: Boolean = false): Int
     fun sendToSocket(socketId: String, message: ProtocolMessage): Boolean
+    fun updateEmergencyBeacons(specs: List<BleBeaconBroadcastSpec>) {}
+    fun markLocalBeaconTag(tagHex: String) {}
+    fun markBeaconResolvedOrDownloaded(tagHex: String) {}
+    fun ensureBleMonitoringActive() {}
 }
 
 class ResQNetRepository(
@@ -64,6 +72,8 @@ class ResQNetRepository(
 
     private val _incomingSosAlerts = MutableSharedFlow<SosEntity>(extraBufferCapacity = 16)
     val incomingSosAlerts: SharedFlow<SosEntity> = _incomingSosAlerts.asSharedFlow()
+
+    private val bleDetectedTags = ConcurrentHashMap.newKeySet<String>()
 
     @Volatile
     private var activeBridge: MeshTransportBridge? = null
@@ -192,6 +202,9 @@ class ResQNetRepository(
         val now = System.currentTimeMillis()
         val expiresAt = now + ProtocolConstants.DEFAULT_EXPIRATION_MS
         val initialRelayCsv = SosEntity.encodeCsv(listOf(settings.displayName))
+        val beaconTag = BleEmergencyBeaconCodec.deriveBeaconTagHex(id)
+        activeBridge?.markLocalBeaconTag(beaconTag)
+        val shouldAdvertiseBeacon = settings.bleDiscoveryEnabled
 
         val initialEntity = SosEntity(
             id = id,
@@ -213,7 +226,8 @@ class ResQNetRepository(
             cloudStatus = CloudSyncStatus.PENDING,
             expiresAtMs = expiresAt,
             relayPathCsv = initialRelayCsv,
-            localAttachmentUri = localAttachmentUri
+            localAttachmentUri = localAttachmentUri,
+            beaconBroadcasted = shouldAdvertiseBeacon
         )
 
         sosDao.insertIgnore(initialEntity)
@@ -225,6 +239,18 @@ class ResQNetRepository(
                 summary = "${category.label} SOS saved locally (P$priority, $safePeople affected)"
             )
         )
+
+        if (shouldAdvertiseBeacon) {
+            syncActiveEmergencyBeacons()
+            sosDao.insertEvent(
+                PeerEventEntity(
+                    messageId = id,
+                    direction = "BLE_BEACON",
+                    peerAddressOrName = BleEmergencyBeaconCodec.deriveSenderTag(settings.deviceId),
+                    summary = "Broadcasting BLE emergency beacon (${category.label} P$priority, tag=${beaconTag.take(8)})"
+                )
+            )
+        }
 
         val wire = initialEntity.toSosProtocolMessage()
         val sentPeers = activeBridge?.broadcast(wire) ?: 0
@@ -298,10 +324,61 @@ class ResQNetRepository(
             )
         )
 
+        if (ackStatus == AckStatus.RESOLVED) {
+            activeBridge?.markBeaconResolvedOrDownloaded(BleEmergencyBeaconCodec.deriveBeaconTagHex(sosId))
+        }
+        syncActiveEmergencyBeacons()
+
         if (settings.autoCloudSyncEnabled) {
             enqueueSyncFn(appContext)
         }
         return true
+    }
+
+    suspend fun onBleEmergencyDetected(detection: BleEmergencyDetection) {
+        bleDetectedTags.add(detection.beaconTagHex)
+        sosDao.insertEvent(
+            PeerEventEntity(
+                messageId = "ble-${detection.beaconTagHex}",
+                direction = "BLE_DETECTED",
+                peerAddressOrName = detection.senderTag,
+                summary = "BLE emergency alert detected (${detection.category.label} P${detection.priority}, RSSI ${detection.rssi} dBm)"
+            )
+        )
+    }
+
+    fun wasBeaconDetectedBeforeSos(sosId: String): Boolean =
+        bleDetectedTags.contains(BleEmergencyBeaconCodec.deriveBeaconTagHex(sosId))
+
+    suspend fun syncActiveEmergencyBeacons() {
+        val bridge = activeBridge ?: return
+        val settings = preferences.settings.value
+        if (!settings.bleDiscoveryEnabled) {
+            bridge.updateEmergencyBeacons(emptyList())
+            return
+        }
+        val active = sosDao.getActiveSosForBeacon(System.currentTimeMillis())
+        val specs = active.mapNotNull { entity ->
+            if (!entity.isMine && (!settings.autoForwardEnabled || entity.ttl <= 0)) {
+                null
+            } else {
+                val txTtl = if (entity.isMine) entity.ttl else entity.ttl
+                val spec = BleBeaconBroadcastSpec(
+                    sosId = entity.id,
+                    category = entity.category,
+                    priority = entity.priority,
+                    ttl = txTtl,
+                    isRelayed = !entity.isMine || entity.hopCount > 0 || entity.forwardedThroughRelay,
+                    originDeviceId = entity.originDeviceId,
+                    createdAtMs = entity.createdAtMs
+                )
+                if (!entity.beaconBroadcasted) {
+                    sosDao.markBeaconBroadcasted(entity.id)
+                }
+                spec
+            }
+        }
+        bridge.updateEmergencyBeacons(specs)
     }
 
     suspend fun onInboundProtocolMessage(
@@ -339,6 +416,9 @@ class ResQNetRepository(
                 val remainingTtlAfterHop = (message.ttl - 1).coerceAtLeast(0)
                 val sourceLabel = incomingPath.lastOrNull() ?: message.name ?: fromIp
                 val viaRelay = hopCount > 1
+                val beaconTag = BleEmergencyBeaconCodec.deriveBeaconTagHex(message.id)
+                val seenViaBle = bleDetectedTags.contains(beaconTag)
+                activeBridge?.markBeaconResolvedOrDownloaded(beaconTag)
 
                 val entity = SosEntity(
                     id = message.id,
@@ -367,13 +447,18 @@ class ResQNetRepository(
                     relayPathCsv = SosEntity.encodeCsv(updatedPath),
                     reachedDevicesCsv = SosEntity.encodeCsv(listOf(settings.displayName)),
                     forwardedThroughRelay = viaRelay,
-                    s3AttachmentKey = message.attachmentKey
+                    s3AttachmentKey = message.attachmentKey,
+                    beaconBroadcasted = false,
+                    detectedViaBle = seenViaBle
                 )
 
                 val rowId = sosDao.insertIgnore(entity)
                 if (rowId == -1L) {
+                    if (seenViaBle) sosDao.markDetectedViaBle(message.id)
                     return
                 }
+
+                syncActiveEmergencyBeacons()
 
                 _incomingSosAlerts.emit(entity)
                 sosDao.insertEvent(
@@ -442,6 +527,10 @@ class ResQNetRepository(
                 )
                 if (!applied) return
 
+                if (ackStatus == AckStatus.RESOLVED) {
+                    activeBridge?.markBeaconResolvedOrDownloaded(BleEmergencyBeaconCodec.deriveBeaconTagHex(ref))
+                    syncActiveEmergencyBeacons()
+                }
                 sosDao.recordReachedDevices(ref, listOf(responderLabel), viaRelay = message.relayPath.orEmpty().size > 1)
                 sosDao.insertEvent(
                     PeerEventEntity(

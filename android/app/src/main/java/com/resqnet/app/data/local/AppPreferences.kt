@@ -20,6 +20,8 @@ data class UserSettings(
     val defaultTtl: Int,
     val autoCloudSyncEnabled: Boolean,
     val bleDiscoveryEnabled: Boolean,
+    val bleReceiveAlertsEnabled: Boolean,
+    val autoConnectOnBeaconEnabled: Boolean,
     val notificationsEnabled: Boolean,
     val cloudApiUrl: String,
     val cloudApiKey: String,
@@ -59,6 +61,8 @@ class AppPreferences(context: Context) {
                 .coerceIn(0, ProtocolConstants.MAX_TTL),
             autoCloudSyncEnabled = prefs.getBoolean(KEY_AUTO_CLOUD_SYNC, true),
             bleDiscoveryEnabled = prefs.getBoolean(KEY_BLE_ENABLED, true),
+            bleReceiveAlertsEnabled = prefs.getBoolean(KEY_BLE_RECEIVE_ALERTS, true),
+            autoConnectOnBeaconEnabled = prefs.getBoolean(KEY_AUTO_CONNECT_BEACON, true),
             notificationsEnabled = prefs.getBoolean(KEY_NOTIF_ENABLED, true),
             cloudApiUrl = prefs.getString(KEY_CLOUD_URL, BuildConfig.DEFAULT_CLOUD_API_URL)
                 ?: BuildConfig.DEFAULT_CLOUD_API_URL,
@@ -88,7 +92,9 @@ class AppPreferences(context: Context) {
         ttl: Int,
         autoCloudSync: Boolean,
         bleEnabled: Boolean,
-        notificationsEnabled: Boolean
+        notificationsEnabled: Boolean,
+        bleReceiveAlerts: Boolean = _settings.value.bleReceiveAlertsEnabled,
+        autoConnectOnBeacon: Boolean = _settings.value.autoConnectOnBeaconEnabled
     ) {
         prefs.edit()
             .putString(KEY_DISPLAY_NAME, displayName.trim().take(64).ifEmpty { "ResQNet Unit" })
@@ -96,6 +102,8 @@ class AppPreferences(context: Context) {
             .putInt(KEY_TTL, ttl.coerceIn(0, ProtocolConstants.MAX_TTL))
             .putBoolean(KEY_AUTO_CLOUD_SYNC, autoCloudSync)
             .putBoolean(KEY_BLE_ENABLED, bleEnabled)
+            .putBoolean(KEY_BLE_RECEIVE_ALERTS, bleReceiveAlerts)
+            .putBoolean(KEY_AUTO_CONNECT_BEACON, autoConnectOnBeacon)
             .putBoolean(KEY_NOTIF_ENABLED, notificationsEnabled)
             .apply()
         _settings.value = loadSettings()
@@ -142,6 +150,8 @@ class AppPreferences(context: Context) {
         const val KEY_TTL = "default_ttl"
         const val KEY_AUTO_CLOUD_SYNC = "auto_cloud_sync"
         const val KEY_BLE_ENABLED = "ble_enabled"
+        const val KEY_BLE_RECEIVE_ALERTS = "ble_receive_alerts"
+        const val KEY_AUTO_CONNECT_BEACON = "auto_connect_beacon"
         const val KEY_NOTIF_ENABLED = "notifications_enabled"
         const val KEY_CLOUD_URL = "cloud_api_url"
         const val KEY_CLOUD_KEY = "cloud_api_key"

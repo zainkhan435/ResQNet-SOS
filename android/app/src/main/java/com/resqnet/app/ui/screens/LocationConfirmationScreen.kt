@@ -6,8 +6,9 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -58,13 +60,14 @@ import com.resqnet.app.ui.components.ResQNetTopBar
 import com.resqnet.app.ui.components.SectionTitle
 import com.resqnet.app.ui.components.StatusPill
 import com.resqnet.app.ui.theme.AppBackground
-import com.resqnet.app.ui.theme.CardBorder
+import com.resqnet.app.ui.theme.BrandBlue
+import com.resqnet.app.ui.theme.BrandIndigo
+import com.resqnet.app.ui.theme.BrandSoft
 import com.resqnet.app.ui.theme.CardSurface
 import com.resqnet.app.ui.theme.ConnectedGreen
+import com.resqnet.app.ui.theme.PrimaryGradient
 import com.resqnet.app.ui.theme.SosRed
 import com.resqnet.app.ui.theme.SubtleSurface
-import com.resqnet.app.ui.theme.TealPrimary
-import com.resqnet.app.ui.theme.TealSoft
 import com.resqnet.app.ui.theme.TextPrimary
 import com.resqnet.app.ui.theme.TextSecondary
 import com.resqnet.app.ui.theme.WarningAmber
@@ -73,6 +76,7 @@ import com.resqnet.app.ui.theme.WarningAmber
 fun LocationConfirmationScreen(
     initialLocation: GeoLocation?,
     onCaptureGps: () -> GeoLocation?,
+    onResolveAddress: suspend (Double, Double) -> String?,
     onConfirmLocation: (GeoLocation?) -> Unit,
     onBack: () -> Unit
 ) {
@@ -85,6 +89,7 @@ fun LocationConfirmationScreen(
     var latText by remember { mutableStateOf(initialLocation?.lat?.toString() ?: "") }
     var lngText by remember { mutableStateOf(initialLocation?.lng?.toString() ?: "") }
     var accText by remember { mutableStateOf(initialLocation?.acc?.toString() ?: "") }
+    var resolvedAddress by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val permLauncher = rememberLauncherForActivityResult(
@@ -113,15 +118,24 @@ fun LocationConfirmationScreen(
 
     val parsedLat = latText.trim().toDoubleOrNull()
     val parsedLng = lngText.trim().toDoubleOrNull()
+    val parsedAcc = accText.trim().toFloatOrNull()
     val validCoords = parsedLat != null && parsedLng != null &&
         parsedLat in -90.0..90.0 && parsedLng in -180.0..180.0
+
+    LaunchedEffect(parsedLat, parsedLng) {
+        if (validCoords && parsedLat != null && parsedLng != null) {
+            resolvedAddress = onResolveAddress(parsedLat, parsedLng)
+        } else {
+            resolvedAddress = null
+        }
+    }
 
     Scaffold(
         containerColor = AppBackground,
         topBar = {
             ResQNetTopBar(
-                title = "Location Confirmation",
-                subtitle = "Verify GPS or edit coordinates manually",
+                title = "Location Verification",
+                subtitle = "GPS, accuracy radius & manual coordinates",
                 onBack = onBack
             )
         }
@@ -137,8 +151,7 @@ fun LocationConfirmationScreen(
             Card(
                 colors = CardDefaults.cardColors(containerColor = CardSurface),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                border = BorderStroke(1.dp, CardBorder),
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(20.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -164,7 +177,8 @@ fun LocationConfirmationScreen(
                                     )
                                 },
                                 modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(containerColor = TealPrimary)
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandIndigo),
+                                shape = RoundedCornerShape(12.dp)
                             ) {
                                 Text("Grant GPS Permission")
                             }
@@ -178,66 +192,118 @@ fun LocationConfirmationScreen(
                                         accText = gps.acc?.toString() ?: ""
                                         errorMsg = null
                                     } else {
-                                        errorMsg = "No cached GPS fix yet — enter coordinates manually or open Maps."
+                                        errorMsg = "No cached GPS fix yet — enter coordinates manually or open device Settings."
                                     }
                                 },
                                 modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(containerColor = TealPrimary)
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandIndigo),
+                                shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(Icons.Default.MyLocation, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Fetch Current GPS")
+                                Text("Refresh GPS")
                             }
                         }
                         OutlinedButton(
                             onClick = { openLocationSettings(context) },
-                            border = BorderStroke(1.dp, CardBorder)
+                            shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("Settings")
+                            Text("Settings", color = BrandIndigo)
                         }
                     }
                 }
             }
 
-            // Visual Map Preview Card
+            // Minimalist Visual Radar / Map Preview Card
             Card(
                 colors = CardDefaults.cardColors(containerColor = CardSurface),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                border = BorderStroke(1.dp, CardBorder),
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(20.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionTitle("Coordinate Map Preview")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SectionTitle("Location Preview")
+                        if (parsedAcc != null) {
+                            StatusPill(text = "±${parsedAcc.toInt()} m radius", color = BrandBlue)
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(120.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .height(140.dp)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(SubtleSurface),
                         contentAlignment = Alignment.Center
                     ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val center = Offset(size.width / 2f, size.height / 2f)
+                            drawLine(
+                                color = BrandIndigo.copy(alpha = 0.08f),
+                                start = Offset(0f, center.y),
+                                end = Offset(size.width, center.y),
+                                strokeWidth = 2f
+                            )
+                            drawLine(
+                                color = BrandIndigo.copy(alpha = 0.08f),
+                                start = Offset(center.x, 0f),
+                                end = Offset(center.x, size.height),
+                                strokeWidth = 2f
+                            )
+                            if (validCoords) {
+                                drawCircle(
+                                    color = BrandBlue.copy(alpha = 0.14f),
+                                    radius = 52.dp.toPx(),
+                                    center = center
+                                )
+                                drawCircle(
+                                    color = BrandIndigo.copy(alpha = 0.24f),
+                                    radius = 30.dp.toPx(),
+                                    center = center
+                                )
+                            }
+                        }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .clip(RoundedCornerShape(22.dp))
-                                    .background(TealSoft),
+                                    .background(BrandSoft),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.LocationOn, contentDescription = null, tint = TealPrimary, modifier = Modifier.size(26.dp))
+                                Icon(
+                                    Icons.Default.LocationOn,
+                                    contentDescription = null,
+                                    tint = if (validCoords) SosRed else BrandIndigo,
+                                    modifier = Modifier.size(26.dp)
+                                )
                             }
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 text = if (validCoords) {
-                                    "Pin: ${"%.5f".format(parsedLat)}, ${"%.5f".format(parsedLng)}"
+                                    "${"%.5f".format(parsedLat)}, ${"%.5f".format(parsedLng)}"
                                 } else {
-                                    "Enter or fetch GPS coordinates below"
+                                    "Enter or fetch GPS coordinates"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary
                             )
                         }
                     }
+
+                    Text(
+                        text = when {
+                            !validCoords -> "Address: Pending valid GPS coordinates"
+                            !resolvedAddress.isNullOrBlank() -> "Address: $resolvedAddress"
+                            else -> "Address: Offline GPS only (reverse address lookup requires network/map cache)"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
 
                     if (validCoords) {
                         OutlinedButton(
@@ -246,11 +312,11 @@ fun LocationConfirmationScreen(
                                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            border = BorderStroke(1.dp, CardBorder)
+                            shape = RoundedCornerShape(12.dp)
                         ) {
-                            Icon(Icons.Default.Map, contentDescription = null, tint = TealPrimary)
+                            Icon(Icons.Default.Map, contentDescription = null, tint = BrandIndigo)
                             Spacer(Modifier.width(8.dp))
-                            Text("Preview in Device Maps App", color = TealPrimary)
+                            Text("Preview in Maps App", color = BrandIndigo)
                         }
                     }
                 }
@@ -280,25 +346,28 @@ fun LocationConfirmationScreen(
                 Text(errorMsg!!, color = SosRed, style = MaterialTheme.typography.bodyMedium)
             }
 
-            Button(
-                onClick = {
-                    if (latText.isBlank() && lngText.isBlank()) {
-                        onConfirmLocation(null)
-                    } else if (!validCoords) {
-                        errorMsg = "Enter valid Latitude (-90..90) and Longitude (-180..180), or clear both to omit."
-                    } else {
-                        onConfirmLocation(GeoLocation(parsedLat!!, parsedLng!!, accText.toFloatOrNull()))
-                    }
-                },
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = TealPrimary, contentColor = Color.White),
-                shape = RoundedCornerShape(14.dp)
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(PrimaryGradient)
+                    .clickable {
+                        if (latText.isBlank() && lngText.isBlank()) {
+                            onConfirmLocation(null)
+                        } else if (!validCoords) {
+                            errorMsg = "Enter valid Latitude (-90..90) and Longitude (-180..180), or clear both to omit."
+                        } else {
+                            onConfirmLocation(GeoLocation(parsedLat!!, parsedLng!!, parsedAcc))
+                        }
+                    },
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Check, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Confirm Location", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.White)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Confirm Location", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }

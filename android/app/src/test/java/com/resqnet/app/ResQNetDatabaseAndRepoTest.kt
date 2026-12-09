@@ -14,6 +14,9 @@ import com.resqnet.app.data.remote.CloudApiClient
 import com.resqnet.app.data.repository.MeshTransportBridge
 import com.resqnet.app.data.repository.ResQNetRepository
 import com.resqnet.app.domain.model.AckStatus
+import com.resqnet.app.domain.model.BleBeaconBroadcastSpec
+import com.resqnet.app.domain.model.BleEmergencyBeaconCodec
+import com.resqnet.app.domain.model.BleEmergencyDetection
 import com.resqnet.app.domain.model.CloudSyncStatus
 import com.resqnet.app.domain.model.EmergencyCategory
 import com.resqnet.app.domain.model.GeoLocation
@@ -28,6 +31,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -38,6 +42,9 @@ private class FakeTransportBridge : MeshTransportBridge {
     override val transportState: StateFlow<MeshTransportState> = MutableStateFlow(MeshTransportState())
     val broadcasts = mutableListOf<Pair<ProtocolMessage, String?>>()
     val directSends = mutableListOf<Pair<String, ProtocolMessage>>()
+    var activeBeacons: List<BleBeaconBroadcastSpec> = emptyList()
+    val ownBeaconTags = mutableSetOf<String>()
+    val resolvedBeaconTags = mutableSetOf<String>()
     var peerCount = 1
 
     override fun discoverPeers() {}
@@ -55,6 +62,18 @@ private class FakeTransportBridge : MeshTransportBridge {
     override fun sendToSocket(socketId: String, message: ProtocolMessage): Boolean {
         directSends += socketId to message
         return true
+    }
+
+    override fun updateEmergencyBeacons(specs: List<BleBeaconBroadcastSpec>) {
+        activeBeacons = specs
+    }
+
+    override fun markLocalBeaconTag(tagHex: String) {
+        ownBeaconTags += tagHex
+    }
+
+    override fun markBeaconResolvedOrDownloaded(tagHex: String) {
+        resolvedBeaconTags += tagHex
     }
 }
 
@@ -320,7 +339,11 @@ class ResQNetDatabaseAndRepoTest {
         v1Helper.writableDatabase.close()
 
         val migrated = Room.databaseBuilder(context, ResQNetDatabase::class.java, dbName)
-            .addMigrations(ResQNetDatabase.MIGRATION_1_2, ResQNetDatabase.MIGRATION_2_3)
+            .addMigrations(
+                ResQNetDatabase.MIGRATION_1_2,
+                ResQNetDatabase.MIGRATION_2_3,
+                ResQNetDatabase.MIGRATION_3_4
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -329,8 +352,69 @@ class ResQNetDatabaseAndRepoTest {
         assertEquals(CloudSyncStatus.SYNCED_TO_AWS, row.cloudStatus)
         assertEquals(0, row.hopCount)
         assertEquals(1765301400000L + 86400000L, row.expiresAtMs)
+        assertFalse(row.beaconBroadcasted)
+        assertFalse(row.detectedViaBle)
         migrated.close()
         context.deleteDatabase(dbName)
+        Unit
+    }
+
+    @Test
+    fun `BLE beacon detection links to inbound SOS and RESOLVED clears active beacon`(): Unit = runBlocking {
+        // 1. Outbound SOS registers local BLE beacon & prevents self-alert
+        val created = repo.createAndSendSos(
+            category = EmergencyCategory.FIRE,
+            description = "Stairwell fire on floor 2",
+            peopleCount = 2,
+            injuredCount = 0,
+            location = null
+        )
+        assertTrue(created.beaconBroadcasted)
+        val createdTag = BleEmergencyBeaconCodec.deriveBeaconTagHex(created.id)
+        assertTrue(bridge.ownBeaconTags.contains(createdTag))
+        assertTrue(bridge.activeBeacons.any { it.sosId == created.id })
+
+        // Resolving stops broadcasting the resolved beacon
+        repo.sendAcknowledgement(created.id, AckStatus.RESOLVED, "Extinguished")
+        assertTrue(bridge.resolvedBeaconTags.contains(createdTag))
+        assertFalse(bridge.activeBeacons.any { it.sosId == created.id })
+
+        // 2. Inbound BLE detection before TCP delivery marks detectedViaBle=true on stored SOS
+        val inboundId = "remote-ble-sos-1"
+        val inboundTag = BleEmergencyBeaconCodec.deriveBeaconTagHex(inboundId)
+        repo.onBleEmergencyDetected(
+            BleEmergencyDetection(
+                beaconTagHex = inboundTag,
+                deviceAddress = "AA:BB:CC:DD:EE:FF",
+                senderTag = "RN-1234",
+                category = EmergencyCategory.MEDICAL,
+                priority = 5,
+                ttl = 4,
+                isRelayed = false,
+                rssi = -58,
+                detectedAtMs = System.currentTimeMillis()
+            )
+        )
+        repo.onInboundProtocolMessage(
+            ProtocolMessage(
+                id = inboundId,
+                type = MessageType.SOS.name,
+                origin = "dev-remote",
+                name = "Remote Phone",
+                ts = System.currentTimeMillis(),
+                ttl = 4,
+                prio = 5,
+                cat = "MEDICAL",
+                people = 1,
+                injured = 1,
+                text = "Medical emergency detected via BLE"
+            ),
+            fromSocketId = "sock-r",
+            fromIp = "192.168.49.5"
+        )
+        val storedInbound = db.sosDao().getById(inboundId)!!
+        assertTrue(storedInbound.detectedViaBle)
+        assertTrue(bridge.resolvedBeaconTags.contains(inboundTag))
         Unit
     }
 }

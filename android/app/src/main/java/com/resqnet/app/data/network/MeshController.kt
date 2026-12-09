@@ -1,11 +1,15 @@
 package com.resqnet.app.data.network
 
 import android.content.Context
+import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pInfo
 import com.resqnet.app.data.local.AppPreferences
 import com.resqnet.app.data.repository.MeshTransportBridge
 import com.resqnet.app.data.repository.ResQNetRepository
+import com.resqnet.app.domain.model.BleBeaconBroadcastSpec
+import com.resqnet.app.domain.model.BleEmergencyDetection
 import com.resqnet.app.domain.model.ProtocolMessage
+import com.resqnet.app.util.BatteryAndGeoHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,8 +29,16 @@ class MeshController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _foregroundRunning = MutableStateFlow(false)
+    private val _autoTransferMessage = MutableStateFlow<String?>(null)
+    private val _batteryOptIgnored = MutableStateFlow(true)
     private val _transportState = MutableStateFlow(MeshTransportState())
     override val transportState: StateFlow<MeshTransportState> = _transportState.asStateFlow()
+
+    @Volatile
+    private var lastAutoDiscoveryMs: Long = 0L
+
+    @Volatile
+    private var lastAutoConnectMs: Long = 0L
 
     val tcpEngine: TcpTransportEngine = TcpTransportEngine(
         deviceIdProvider = { preferences.settings.value.deviceId },
@@ -45,7 +57,11 @@ class MeshController(
 
     val bleManager: BleDiscoveryManager = BleDiscoveryManager(
         context = appContext,
-        callsignProvider = { preferences.settings.value.displayName }
+        deviceIdProvider = { preferences.settings.value.deviceId },
+        emergencyAlertsEnabledProvider = {
+            preferences.settings.value.bleDiscoveryEnabled &&
+                preferences.settings.value.bleReceiveAlertsEnabled
+        }
     )
 
     val wifiDirectManager: WifiDirectManager = WifiDirectManager(
@@ -77,19 +93,37 @@ class MeshController(
         if (initialized) {
             wifiDirectManager.refreshEnvironmentState()
             bleManager.refreshState()
+            _batteryOptIgnored.value = BatteryAndGeoHelper.isIgnoringBatteryOptimizations(appContext)
             return
         }
         initialized = true
         wifiDirectManager.initialize()
         bleManager.refreshState()
+        _batteryOptIgnored.value = BatteryAndGeoHelper.isIgnoringBatteryOptimizations(appContext)
+        if (preferences.settings.value.bleDiscoveryEnabled) {
+            bleManager.startBackgroundMonitoring()
+        }
 
         scope.launch {
-            combine(
+            val baseRadio = combine(
                 wifiDirectManager.snapshot,
                 tcpEngine.status,
-                bleManager.snapshot,
-                _foregroundRunning
-            ) { p2p, tcp, ble, fgRunning ->
+                bleManager.snapshot
+            ) { p2p, tcp, ble -> Triple(p2p, tcp, ble) }
+
+            val extras = combine(
+                _foregroundRunning,
+                _autoTransferMessage,
+                _batteryOptIgnored
+            ) { fg, autoMsg, batt -> Triple(fg, autoMsg, batt) }
+
+            combine(baseRadio, extras) { (p2p, tcp, ble), (fgRunning, autoMsg, battOk) ->
+                val resolvedAutoMsg = when {
+                    tcp.connectedPeers.isNotEmpty() && ble.detectedEmergencies.isEmpty() -> null
+                    tcp.connectedPeers.isNotEmpty() ->
+                        "TCP linked (${tcp.connectedPeers.size} peer) — receiving complete SOS payload..."
+                    else -> autoMsg
+                }
                 MeshTransportState(
                     isWifiAdapterEnabled = p2p.isWifiAdapterEnabled,
                     isWifiP2pEnabled = p2p.isP2pEnabled,
@@ -131,10 +165,47 @@ class MeshController(
                     isBleScanning = ble.isScanning,
                     isBleAdvertising = ble.isAdvertising,
                     blePeers = ble.peers,
-                    bleStatusMessage = ble.statusMessage
+                    bleDetectedBeacons = ble.detectedEmergencies,
+                    activeBroadcastBeaconCount = ble.activeBeaconCount,
+                    bleStatusMessage = ble.statusMessage,
+                    autoTransferMessage = resolvedAutoMsg,
+                    isBatteryOptimizationIgnored = battOk
                 )
             }.collect { merged ->
                 _transportState.value = merged
+            }
+        }
+
+        // Automatically process incoming BLE emergency beacons & start P2P receive flow
+        scope.launch {
+            bleManager.emergencyDetections.collect { detection ->
+                repositoryProvider().onBleEmergencyDetected(detection)
+                if (preferences.settings.value.bleReceiveAlertsEnabled) {
+                    maybeStartAutoReceiveForBeacon(detection)
+                }
+            }
+        }
+
+        // Attempt automatic Wi-Fi Direct connection if a BLE emergency is unresolved & peers appear
+        scope.launch {
+            wifiDirectManager.snapshot.collect { p2p ->
+                if (!p2p.isGroupFormed &&
+                    bleManager.hasUnresolvedDetections() &&
+                    preferences.settings.value.autoConnectOnBeaconEnabled &&
+                    p2p.isWifiAdapterEnabled &&
+                    p2p.hasP2pPermissions
+                ) {
+                    val availablePeer = p2p.peers.firstOrNull { it.status == WifiP2pDevice.AVAILABLE }
+                    if (availablePeer != null) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastAutoConnectMs >= 25_000L) {
+                            lastAutoConnectMs = now
+                            _autoTransferMessage.value =
+                                "Connecting to ${availablePeer.deviceName} to download full SOS — tap Accept if Android prompts."
+                            wifiDirectManager.connectToPeer(availablePeer.deviceAddress, preferGroupOwner = false)
+                        }
+                    }
+                }
             }
         }
 
@@ -149,6 +220,46 @@ class MeshController(
         }
     }
 
+    private fun maybeStartAutoReceiveForBeacon(detection: BleEmergencyDetection) {
+        val now = System.currentTimeMillis()
+        val p2pSnap = wifiDirectManager.snapshot.value
+        if (p2pSnap.isGroupFormed) {
+            _autoTransferMessage.value =
+                "Emergency beacon (${detection.category.label} P${detection.priority}) detected — syncing over linked group."
+            return
+        }
+        if (!p2pSnap.isWifiAdapterEnabled) {
+            _autoTransferMessage.value =
+                "Emergency detected via BLE! Enable Wi-Fi to receive the full SOS message."
+            return
+        }
+        if (!p2pSnap.hasP2pPermissions) {
+            _autoTransferMessage.value =
+                "Emergency detected via BLE! Open Nearby Devices to grant Wi-Fi Direct permission."
+            return
+        }
+        if (now - lastAutoDiscoveryMs >= 12_000L) {
+            lastAutoDiscoveryMs = now
+            _autoTransferMessage.value =
+                "BLE alert (${detection.category.label} P${detection.priority}) detected — searching nearby Wi-Fi Direct to receive full SOS..."
+            wifiDirectManager.discoverPeers()
+        }
+    }
+
+    fun triggerReceiveAfterNotificationTap() {
+        initialize()
+        val p2pSnap = wifiDirectManager.snapshot.value
+        if (p2pSnap.isGroupFormed) {
+            wifiDirectManager.requestConnectionInfoInternal()
+            scope.launch { repositoryProvider().retryPendingOutboundOverTcp() }
+        } else {
+            lastAutoDiscoveryMs = System.currentTimeMillis()
+            _autoTransferMessage.value =
+                "Scanning nearby Wi-Fi Direct peers to retrieve complete SOS message..."
+            wifiDirectManager.refreshPeers()
+        }
+    }
+
     fun setForegroundServiceRunning(running: Boolean) {
         _foregroundRunning.value = running
     }
@@ -157,13 +268,36 @@ class MeshController(
         initialize()
         wifiDirectManager.refreshEnvironmentState()
         bleManager.refreshState()
+        _batteryOptIgnored.value = BatteryAndGeoHelper.isIgnoringBatteryOptimizations(appContext)
+        if (preferences.settings.value.bleDiscoveryEnabled) {
+            bleManager.startBackgroundMonitoring()
+        }
+    }
+
+    override fun ensureBleMonitoringActive() {
+        initialize()
+        if (preferences.settings.value.bleDiscoveryEnabled) {
+            bleManager.startBackgroundMonitoring()
+        }
+    }
+
+    override fun updateEmergencyBeacons(specs: List<BleBeaconBroadcastSpec>) {
+        bleManager.setActiveEmergencyBeacons(specs)
+    }
+
+    override fun markLocalBeaconTag(tagHex: String) {
+        bleManager.markOwnBeaconTag(tagHex)
+    }
+
+    override fun markBeaconResolvedOrDownloaded(tagHex: String) {
+        bleManager.markBeaconResolvedOrDownloaded(tagHex)
     }
 
     override fun discoverPeers() {
         initialize()
         wifiDirectManager.discoverPeers()
         if (preferences.settings.value.bleDiscoveryEnabled) {
-            bleManager.startDiscoveryAndBeacon()
+            bleManager.startBackgroundMonitoring()
         }
     }
 
@@ -171,13 +305,15 @@ class MeshController(
         initialize()
         wifiDirectManager.refreshPeers()
         if (preferences.settings.value.bleDiscoveryEnabled) {
-            bleManager.startDiscoveryAndBeacon()
+            bleManager.startBackgroundMonitoring()
         }
     }
 
     override fun stopDiscovery() {
         wifiDirectManager.stopDiscovery()
-        bleManager.stopAll()
+        if (!preferences.settings.value.bleDiscoveryEnabled) {
+            bleManager.stopAll()
+        }
     }
 
     override fun connectToPeer(address: String, preferGroupOwner: Boolean) {

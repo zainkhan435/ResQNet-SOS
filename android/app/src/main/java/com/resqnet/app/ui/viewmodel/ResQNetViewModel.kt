@@ -13,6 +13,7 @@ import com.resqnet.app.domain.model.AckStatus
 import com.resqnet.app.domain.model.EmergencyCategory
 import com.resqnet.app.domain.model.GeoLocation
 import com.resqnet.app.domain.model.UserRole
+import com.resqnet.app.util.BatteryAndGeoHelper
 import com.resqnet.app.util.LocationHelper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,6 +71,8 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
         autoCloudSync: Boolean,
         bleEnabled: Boolean,
         notificationsEnabled: Boolean,
+        bleReceiveAlerts: Boolean,
+        autoConnectOnBeacon: Boolean,
         cloudApiUrl: String,
         cloudApiKey: String
     ) {
@@ -79,9 +82,17 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
             ttl = ttl,
             autoCloudSync = autoCloudSync,
             bleEnabled = bleEnabled,
-            notificationsEnabled = notificationsEnabled
+            notificationsEnabled = notificationsEnabled,
+            bleReceiveAlerts = bleReceiveAlerts,
+            autoConnectOnBeacon = autoConnectOnBeacon
         )
         prefs.updateCloudCredentials(cloudApiUrl, cloudApiKey)
+        if (!bleEnabled) {
+            container.meshController.bleManager.stopAll()
+        } else {
+            container.meshController.bleManager.startBackgroundMonitoring()
+        }
+        viewModelScope.launch { repo.syncActiveEmergencyBeacons() }
     }
 
     fun toggleRelayParticipation(enabled: Boolean) {
@@ -92,8 +103,11 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
             ttl = cur.defaultTtl,
             autoCloudSync = cur.autoCloudSyncEnabled,
             bleEnabled = cur.bleDiscoveryEnabled,
-            notificationsEnabled = cur.notificationsEnabled
+            notificationsEnabled = cur.notificationsEnabled,
+            bleReceiveAlerts = cur.bleReceiveAlertsEnabled,
+            autoConnectOnBeacon = cur.autoConnectOnBeaconEnabled
         )
+        viewModelScope.launch { repo.syncActiveEmergencyBeacons() }
     }
 
     fun toggleBleDiscovery(enabled: Boolean) {
@@ -104,13 +118,27 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
             ttl = cur.defaultTtl,
             autoCloudSync = cur.autoCloudSyncEnabled,
             bleEnabled = enabled,
-            notificationsEnabled = cur.notificationsEnabled
+            notificationsEnabled = cur.notificationsEnabled,
+            bleReceiveAlerts = cur.bleReceiveAlertsEnabled,
+            autoConnectOnBeacon = cur.autoConnectOnBeaconEnabled
         )
         if (!enabled) {
             container.meshController.bleManager.stopAll()
         } else {
-            container.meshController.bleManager.startDiscoveryAndBeacon()
+            container.meshController.bleManager.startBackgroundMonitoring()
         }
+        viewModelScope.launch { repo.syncActiveEmergencyBeacons() }
+    }
+
+    fun triggerReceiveFromBeaconAlert() {
+        container.meshController.triggerReceiveAfterNotificationTap()
+    }
+
+    suspend fun resolveReadableAddress(lat: Double, lng: Double): String? =
+        BatteryAndGeoHelper.resolveReadableAddress(getApplication(), lat, lng)
+
+    fun openBatteryOptimizationSettings() {
+        BatteryAndGeoHelper.openBatteryOptimizationSettings(getApplication())
     }
 
     fun captureCurrentLocation(): GeoLocation? =

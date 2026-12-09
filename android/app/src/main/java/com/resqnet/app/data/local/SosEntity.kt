@@ -50,7 +50,9 @@ data class SosEntity(
     val reachedDevicesCsv: String = "",
     val forwardedThroughRelay: Boolean = false,
     val localAttachmentUri: String? = null,
-    val s3AttachmentKey: String? = null
+    val s3AttachmentKey: String? = null,
+    val beaconBroadcasted: Boolean = false,
+    val detectedViaBle: Boolean = false
 ) {
     fun relayPathList(): List<String> =
         relayPathCsv.split("|").map { it.trim() }.filter { it.isNotEmpty() }

@@ -13,9 +13,11 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -41,9 +43,9 @@ import com.resqnet.app.ui.screens.SplashScreen
 import com.resqnet.app.ui.screens.WelcomeScreen
 import com.resqnet.app.ui.screens.WifiDirectConnectionScreen
 import com.resqnet.app.ui.theme.AppBackground
+import com.resqnet.app.ui.theme.BrandIndigo
+import com.resqnet.app.ui.theme.BrandSoft
 import com.resqnet.app.ui.theme.CardSurface
-import com.resqnet.app.ui.theme.TealPrimary
-import com.resqnet.app.ui.theme.TealSoft
 import com.resqnet.app.ui.theme.TextSecondary
 import com.resqnet.app.ui.viewmodel.ResQNetViewModel
 
@@ -70,7 +72,12 @@ object Routes {
 }
 
 @Composable
-fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
+fun ResQNetNavGraph(
+    viewModel: ResQNetViewModel,
+    openNearbySignal: Boolean = false,
+    openSosIdSignal: String? = null,
+    onConsumedSignals: () -> Unit = {}
+) {
     val navController = rememberNavController()
     val settings by viewModel.settings.collectAsState()
     val transport by viewModel.transportState.collectAsState()
@@ -84,6 +91,17 @@ fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+
+    LaunchedEffect(openNearbySignal, openSosIdSignal, currentRoute) {
+        if (currentRoute == null || currentRoute == Routes.SPLASH) return@LaunchedEffect
+        if (openNearbySignal) {
+            navController.navigate(Routes.NEARBY_DEVICES) { launchSingleTop = true }
+            onConsumedSignals()
+        } else if (!openSosIdSignal.isNullOrBlank()) {
+            navController.navigate(Routes.emergencyDetails(openSosIdSignal)) { launchSingleTop = true }
+            onConsumedSignals()
+        }
+    }
 
     val bottomTabRoutes = setOf(
         Routes.CITIZEN_HOME,
@@ -103,7 +121,10 @@ fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
         containerColor = AppBackground,
         bottomBar = {
             if (currentRoute in bottomTabRoutes) {
-                NavigationBar(containerColor = CardSurface) {
+                NavigationBar(
+                    containerColor = CardSurface,
+                    tonalElevation = 4.dp
+                ) {
                     val items = listOf(
                         Triple(homeRoute, "Home", Icons.Default.Home),
                         Triple(Routes.NEARBY_DEVICES, "Nearby", Icons.Default.WifiTethering),
@@ -130,9 +151,9 @@ fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
                             icon = { Icon(icon, contentDescription = label) },
                             label = { Text(label) },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = TealPrimary,
-                                selectedTextColor = TealPrimary,
-                                indicatorColor = TealSoft,
+                                selectedIconColor = BrandIndigo,
+                                selectedTextColor = BrandIndigo,
+                                indicatorColor = BrandSoft,
                                 unselectedIconColor = TextSecondary,
                                 unselectedTextColor = TextSecondary
                             )
@@ -189,6 +210,10 @@ fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
                     isOnline = isOnline,
                     reports = reportsNewest,
                     onCreateSos = { navController.navigate(Routes.CREATE_SOS) },
+                    onReceiveDetectedBeacon = {
+                        viewModel.triggerReceiveFromBeaconAlert()
+                        navController.navigate(Routes.NEARBY_DEVICES)
+                    },
                     onSwitchRole = { role -> viewModel.selectRole(role, completeOnboarding = true) },
                     onOpenNearby = { navController.navigate(Routes.NEARBY_DEVICES) },
                     onOpenHistory = { navController.navigate(Routes.MESSAGE_HISTORY) },
@@ -205,6 +230,10 @@ fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
                     isOnline = isOnline,
                     reports = reportsNewest,
                     onCreateSos = { navController.navigate(Routes.CREATE_SOS) },
+                    onReceiveDetectedBeacon = {
+                        viewModel.triggerReceiveFromBeaconAlert()
+                        navController.navigate(Routes.NEARBY_DEVICES)
+                    },
                     onSwitchRole = { role -> viewModel.selectRole(role, completeOnboarding = true) },
                     onOpenNearby = { navController.navigate(Routes.NEARBY_DEVICES) },
                     onOpenHistory = { navController.navigate(Routes.MESSAGE_HISTORY) },
@@ -262,6 +291,7 @@ fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
                 LocationConfirmationScreen(
                     initialLocation = initial,
                     onCaptureGps = { viewModel.captureCurrentLocation() },
+                    onResolveAddress = { lat, lng -> viewModel.resolveReadableAddress(lat, lng) },
                     onConfirmLocation = { confirmed ->
                         prevSaved?.set("loc_overridden", true)
                         prevSaved?.set("loc_lat", confirmed?.lat)
@@ -288,6 +318,8 @@ fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
                         navController.navigate(Routes.WIFI_DIRECT_CONNECTION)
                     },
                     onDisconnectP2p = { viewModel.disconnectPeer() },
+                    onReceiveDetectedBeacon = { viewModel.triggerReceiveFromBeaconAlert() },
+                    onQuickSos = { navController.navigate(Routes.CREATE_SOS) },
                     onOpenConnectionDetails = { navController.navigate(Routes.WIFI_DIRECT_CONNECTION) },
                     onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
                     onBack = null
@@ -323,6 +355,7 @@ fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
             composable(Routes.MESSAGE_HISTORY) {
                 MessageHistoryScreen(
                     reports = reportsNewest,
+                    onQuickSos = { navController.navigate(Routes.CREATE_SOS) },
                     onOpenDetails = { id -> navController.navigate(Routes.emergencyDetails(id)) },
                     onBack = null
                 )
@@ -374,11 +407,12 @@ fun ResQNetNavGraph(viewModel: ResQNetViewModel) {
                     isOnline = isOnline,
                     reports = reportsNewest,
                     authStatusMessage = authStatusMessage,
-                    onSaveSettings = { name, fwd, ttl, autoSync, ble, notifs, url, key ->
-                        viewModel.updateSettings(name, fwd, ttl, autoSync, ble, notifs, url, key)
+                    onSaveSettings = { name, fwd, ttl, autoSync, ble, notifs, bleRecv, autoConn, url, key ->
+                        viewModel.updateSettings(name, fwd, ttl, autoSync, ble, notifs, bleRecv, autoConn, url, key)
                     },
                     onSwitchRole = { role -> viewModel.selectRole(role, completeOnboarding = true) },
                     onToggleBle = { enabled -> viewModel.toggleBleDiscovery(enabled) },
+                    onOpenBatterySettings = { viewModel.openBatteryOptimizationSettings() },
                     onSignUpCognito = { email, pass -> viewModel.signUpCognito(email, pass) },
                     onConfirmCognito = { email, code -> viewModel.confirmCognito(email, code) },
                     onSignInCognito = { email, pass -> viewModel.signInCognito(email, pass) },

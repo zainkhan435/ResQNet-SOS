@@ -1,5 +1,6 @@
 package com.resqnet.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,6 +12,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -21,10 +23,14 @@ import com.resqnet.app.ui.theme.ResQNetTheme
 import com.resqnet.app.ui.viewmodel.ResQNetViewModel
 
 class MainActivity : ComponentActivity() {
+    private val deepLinkOpenNearbyState = mutableStateOf(false)
+    private val deepLinkSosIdState = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         runCatching { ResQNetMeshService.start(this) }
+        handleNotificationIntent(intent)
 
         setContent {
             ResQNetTheme {
@@ -34,7 +40,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     vm.incomingAlerts.collect { sos ->
                         snackbarHostState.showSnackbar(
-                            message = "SOS [P${sos.priority}] ${sos.category.label}: ${sos.description.take(60)}"
+                            message = "Complete SOS saved [P${sos.priority}] ${sos.category.label}: ${sos.description.take(60)}"
                         )
                     }
                 }
@@ -48,15 +54,49 @@ class MainActivity : ComponentActivity() {
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
-                        ResQNetNavGraph(viewModel = vm)
+                        ResQNetNavGraph(
+                            viewModel = vm,
+                            openNearbySignal = deepLinkOpenNearbyState.value,
+                            openSosIdSignal = deepLinkSosIdState.value,
+                            onConsumedSignals = {
+                                deepLinkOpenNearbyState.value = false
+                                deepLinkSosIdState.value = null
+                            }
+                        )
                     }
                 }
             }
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(EXTRA_OPEN_EMERGENCY_RECEIVE, false)) {
+            deepLinkOpenNearbyState.value = true
+            (application as? ResQNetApplication)?.container?.meshController?.triggerReceiveAfterNotificationTap()
+            intent.removeExtra(EXTRA_OPEN_EMERGENCY_RECEIVE)
+        }
+        val sosId = intent.getStringExtra(EXTRA_SOS_ID)
+        if (!sosId.isNullOrBlank()) {
+            deepLinkSosIdState.value = sosId
+            intent.removeExtra(EXTRA_SOS_ID)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         (application as? ResQNetApplication)?.container?.meshController?.refreshEnvironmentState()
+    }
+
+    companion object {
+        const val EXTRA_OPEN_EMERGENCY_RECEIVE = "extra_open_emergency_receive"
+        const val EXTRA_BEACON_TAG = "extra_beacon_tag"
+        const val EXTRA_SOS_ID = "extra_sos_id"
     }
 }

@@ -145,7 +145,7 @@ ResQNet uses a transparent, reproducible severity formula (`prio` `1..5`) so res
 1. `v` must equal `1`. Backward-compatible unknown JSON fields are ignored during deserialization (`ignoreUnknownKeys = true`).
 2. `id`, `origin`, and `type` must be non-blank strings.
 3. `ts` must be positive (`> 0`).
-4. `ttl` must be `>= 0` and `<= 5`.
+4. `ttl` must be `>= 0` and `<= 6` (default `4`).
 5. For `SOS`: `cat` must be valid enum, `people >= 1`, `injured >= 0`, `text` non-blank.
 6. For `ACK`: `ref` must be non-blank and `ackStatus` must be `RESPONDER_ACK` or `RESOLVED`.
 7. For `loc` (if present): `lat in -90.0..90.0`, `lng in -180.0..180.0`.
@@ -167,3 +167,23 @@ ResQNet uses a transparent, reproducible severity formula (`prio` `1..5`) so res
 
 ### Cloud Synchronization Lifecycle
 `PENDING` → `SYNCING` → `SYNCED_TO_AWS` (or `FAILED` → `SYNCING` on retry)
+
+---
+
+## 8. Compact BLE Emergency Beacon Packet (`0xFE99`, 18 Bytes)
+
+For initial no-pairing emergency alerting before Wi-Fi Direct establishes a TCP stream, `BleEmergencyBeaconCodec` packs a privacy-safe **18-byte** Service Data payload under 16-bit Service UUID `0xFE99` (total legacy BLE packet `29 bytes <= 31 bytes`):
+
+| Offset | Length | Field | Description |
+|---|---|---|---|
+| `0..1` | 2B | Magic | ASCII `'R'`, `'Q'` (`0x52, 0x51`) |
+| `2` | 1B | Version & Flags | `(version << 4) | (isEmergency ? 1 : 0) | (isRelayed ? 2 : 0)` |
+| `3` | 1B | Category & Priority | `(categoryOrdinal << 4) | (priority & 0x0F)` |
+| `4` | 1B | TTL | Remaining hop TTL (`0..6`) |
+| `5..12` | 8B | Beacon Tag | First 8 bytes of `SHA-256(sosId)` (for duplicate alert suppression) |
+| `13..14` | 2B | Sender Tag Hash | First 2 bytes of `SHA-256(originDeviceId)` (displayed as `RN-XXXX`) |
+| `15..16` | 2B | Timestamp Bucket | `(createdAtMs / 60_000) & 0xFFFF` |
+| `17` | 1B | Checksum | XOR checksum over bytes `0..16` |
+
+- **Privacy Rule:** Names, phone numbers, descriptions, and GPS coordinates are **never** placed inside public BLE advertisements.
+- **OS Limitation:** BLE notifications trigger without pairing while `ResQNetMeshService` runs; however, OS force-stop or aggressive OEM battery killing stops background BLE scanning, and stock Android may still show a system invitation dialog when Wi-Fi Direct forms its initial group.

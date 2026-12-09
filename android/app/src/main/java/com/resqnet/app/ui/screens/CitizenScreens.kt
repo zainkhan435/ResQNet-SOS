@@ -23,22 +23,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.EditLocationAlt
-import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Sos
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -65,6 +64,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.resqnet.app.data.local.SosEntity
@@ -76,20 +76,25 @@ import com.resqnet.app.domain.model.EmergencyCategory
 import com.resqnet.app.domain.model.GeoLocation
 import com.resqnet.app.domain.model.SeverityCalculator
 import com.resqnet.app.domain.model.UserRole
+import com.resqnet.app.ui.components.BleEmergencyDetectedBanner
 import com.resqnet.app.ui.components.DualConnectivityCard
 import com.resqnet.app.ui.components.EmptyPlaceholder
+import com.resqnet.app.ui.components.GradientBannerCard
+import com.resqnet.app.ui.components.MeshSummaryChartCard
 import com.resqnet.app.ui.components.ResQNetTopBar
 import com.resqnet.app.ui.components.SectionTitle
 import com.resqnet.app.ui.components.SeverityBadge
 import com.resqnet.app.ui.components.SosReportCard
 import com.resqnet.app.ui.components.StatTile
 import com.resqnet.app.ui.theme.AppBackground
-import com.resqnet.app.ui.theme.CardBorder
+import com.resqnet.app.ui.theme.BrandBlue
+import com.resqnet.app.ui.theme.BrandIndigo
+import com.resqnet.app.ui.theme.BrandSoft
 import com.resqnet.app.ui.theme.CardSurface
 import com.resqnet.app.ui.theme.ConnectedGreen
+import com.resqnet.app.ui.theme.DeepPurpleBlueGradient
+import com.resqnet.app.ui.theme.SosGradient
 import com.resqnet.app.ui.theme.SosRed
-import com.resqnet.app.ui.theme.TealPrimary
-import com.resqnet.app.ui.theme.TealSoft
 import com.resqnet.app.ui.theme.TextPrimary
 import com.resqnet.app.ui.theme.TextSecondary
 import com.resqnet.app.ui.theme.WarningAmber
@@ -101,6 +106,7 @@ fun CitizenHomeScreen(
     isOnline: Boolean,
     reports: List<SosEntity>,
     onCreateSos: () -> Unit,
+    onReceiveDetectedBeacon: () -> Unit,
     onSwitchRole: (UserRole) -> Unit,
     onOpenNearby: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -112,25 +118,28 @@ fun CitizenHomeScreen(
         it.cloudStatus == CloudSyncStatus.PENDING || it.cloudStatus == CloudSyncStatus.FAILED
     }
     val relayedCount = reports.count { it.forwardedThroughRelay || it.forwardedToCount > 0 }
+    val participatingNearbyCount = (transport.discoveredPeers.size + transport.blePeers.size).coerceAtLeast(
+        transport.bleDetectedBeacons.size
+    )
 
     Scaffold(
         containerColor = AppBackground,
         topBar = {
             ResQNetTopBar(
-                title = "ResQNet Emergency",
-                subtitle = "${settings.displayName} • ${settings.role.displayName} (${settings.deviceId})",
+                title = "ResQNet",
+                subtitle = "${settings.displayName} • ${settings.deviceId}",
                 actions = {
                     IconButton(onClick = {
                         val next = if (settings.role == UserRole.CITIZEN) UserRole.RESPONDER else UserRole.CITIZEN
                         onSwitchRole(next)
                     }) {
-                        Icon(Icons.Default.SwapHoriz, contentDescription = "Switch Role", tint = TealPrimary)
+                        Icon(Icons.Default.SwapHoriz, contentDescription = "Switch Mode", tint = BrandIndigo)
                     }
                     IconButton(onClick = onOpenDiagnostics) {
-                        Icon(Icons.Default.BugReport, contentDescription = "Diagnostics", tint = TealPrimary)
+                        Icon(Icons.Default.BugReport, contentDescription = "Diagnostics", tint = BrandIndigo)
                     }
                     IconButton(onClick = onOpenCloudSync) {
-                        Icon(Icons.Default.CloudSync, contentDescription = "Cloud Sync", tint = TealPrimary)
+                        Icon(Icons.Default.CloudSync, contentDescription = "Cloud Sync", tint = BrandIndigo)
                     }
                 }
             )
@@ -140,68 +149,166 @@ fun CitizenHomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (transport.bleDetectedBeacons.isNotEmpty()) {
+                item {
+                    BleEmergencyDetectedBanner(
+                        detections = transport.bleDetectedBeacons,
+                        autoTransferMessage = transport.autoTransferMessage,
+                        onReceiveNow = onReceiveDetectedBeacon,
+                        onDismissOrView = onOpenNearby
+                    )
+                }
+            }
+
+            // Hero Purple-to-Blue Gradient Protection Card
+            item {
+                GradientBannerCard(brush = DeepPurpleBlueGradient) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White.copy(alpha = 0.18f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.MedicalServices, contentDescription = null, tint = Color.White)
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        text = if (settings.role == UserRole.RESPONDER) "Responder Mode" else "Protection Active",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (settings.autoForwardEnabled) {
+                                            "Multi-hop A→B→C Relay • TTL ${settings.defaultTtl}"
+                                        } else {
+                                            "Direct Peer Mode • Relay OFF"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White.copy(alpha = 0.85f)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                color = Color.White.copy(alpha = 0.2f),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.clickable {
+                                    val next = if (settings.role == UserRole.CITIZEN) UserRole.RESPONDER else UserRole.CITIZEN
+                                    onSwitchRole(next)
+                                }
+                            ) {
+                                Text(
+                                    text = if (settings.role == UserRole.RESPONDER) "RESPONDER" else "CITIZEN",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                color = Color.White.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Bluetooth, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = when {
+                                            transport.activeBroadcastBeaconCount > 0 && transport.isBleAdvertising -> "BLE SOS TX ON"
+                                            transport.isBleScanning -> "BLE Auto-Alert ON"
+                                            !transport.isBluetoothEnabled -> "BT Off"
+                                            else -> "BLE Standby"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                color = Color.White.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable(onClick = onOpenNearby)
+                            ) {
+                                Text(
+                                    text = "$participatingNearbyCount nearby • ${transport.tcpConnectedPeers.size} linked",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Prominent SOS CTA Button (Red Reserved Exclusively for SOS)
             item {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = CardSurface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    border = BorderStroke(1.dp, CardBorder),
-                    shape = RoundedCornerShape(18.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onCreateSos),
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 5.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .background(SosGradient)
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(TealSoft),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (settings.role == UserRole.RESPONDER) Icons.Default.LocalHospital else Icons.Default.MedicalServices,
-                                    contentDescription = null,
-                                    tint = TealPrimary
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = if (settings.role == UserRole.RESPONDER) "Responder Mode Active" else "Citizen Protection Active",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = TextPrimary
-                                )
-                                Text(
-                                    text = if (settings.autoForwardEnabled) {
-                                        "Multi-hop A→B→C relay ON • TTL ${settings.defaultTtl}"
-                                    } else {
-                                        "Direct P2P only • Relay OFF"
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = TextSecondary
-                                )
-                            }
-                        }
-                        Surface(
-                            color = TealSoft,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.clickable {
-                                val next = if (settings.role == UserRole.CITIZEN) UserRole.RESPONDER else UserRole.CITIZEN
-                                onSwitchRole(next)
-                            }
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
                         ) {
+                            Icon(Icons.Default.Sos, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (settings.role == UserRole.RESPONDER) "RESPONDER" else "CITIZEN",
-                                color = TealPrimary,
-                                style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                text = "SEND EMERGENCY SOS",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "Broadcasts BLE alert • Relays A→B→C • Syncs to AWS",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.9f)
                             )
                         }
                     }
@@ -219,41 +326,14 @@ fun CitizenHomeScreen(
             }
 
             item {
-                Button(
-                    onClick = onCreateSos,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(88.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SosRed, contentColor = Color.White),
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
-                    shape = RoundedCornerShape(20.dp)
-                ) {
-                    Icon(Icons.Default.Sos, contentDescription = null, modifier = Modifier.size(38.dp))
-                    Spacer(Modifier.width(14.dp))
-                    Column {
-                        Text(
-                            text = "SEND EMERGENCY SOS",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            text = "Saves offline • Relays A→B→C • Syncs to AWS later",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.9f)
-                        )
-                    }
-                }
-            }
-
-            item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     StatTile(
-                        label = "Nearby Peers",
-                        value = (transport.discoveredPeers.size + transport.blePeers.size).toString(),
-                        accent = TealPrimary,
+                        label = "Nearby",
+                        value = participatingNearbyCount.toString(),
+                        accent = BrandIndigo,
                         modifier = Modifier
                             .weight(1f)
                             .clickable(onClick = onOpenNearby)
@@ -269,12 +349,16 @@ fun CitizenHomeScreen(
                     StatTile(
                         label = "Relayed",
                         value = relayedCount.toString(),
-                        accent = TealPrimary,
+                        accent = BrandBlue,
                         modifier = Modifier
                             .weight(1f)
                             .clickable(onClick = onOpenHistory)
                     )
                 }
+            }
+
+            item {
+                MeshSummaryChartCard(reports = reports, onClick = onOpenHistory)
             }
 
             item {
@@ -289,7 +373,7 @@ fun CitizenHomeScreen(
                     Text(
                         text = "View All (${reports.size})",
                         style = MaterialTheme.typography.labelMedium,
-                        color = TealPrimary,
+                        color = BrandIndigo,
                         modifier = Modifier.clickable(onClick = onOpenHistory)
                     )
                 }
@@ -298,8 +382,8 @@ fun CitizenHomeScreen(
             if (reports.isEmpty()) {
                 item {
                     EmptyPlaceholder(
-                        title = "No Emergency Reports Yet",
-                        subtitle = "Tap Nearby in the bottom bar to link phones offline, or tap SEND EMERGENCY SOS anytime."
+                        title = "Monitoring Nearby Emergencies",
+                        subtitle = "BLE automatic alerts stay active in the background. Tap SEND EMERGENCY SOS to broadcast an SOS anytime."
                     )
                 }
             } else {
@@ -308,7 +392,7 @@ fun CitizenHomeScreen(
                 } else {
                     reports
                 }
-                items(displayReports.take(8), key = { it.id }) { report ->
+                items(displayReports.take(6), key = { it.id }) { report ->
                     SosReportCard(report = report, onClick = { onOpenReportDetails(report.id) })
                 }
             }
@@ -347,6 +431,7 @@ fun CreateSosScreen(
         mutableStateOf(confirmedLocation)
     }
     var attachmentUri by remember { mutableStateOf<String?>(null) }
+    var submitting by remember { mutableStateOf(false) }
 
     fun hasLocationPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
@@ -375,7 +460,11 @@ fun CreateSosScreen(
     Scaffold(
         containerColor = AppBackground,
         topBar = {
-            ResQNetTopBar(title = "Emergency Entry", subtitle = "Creates offline SOS & queues for relay/AWS", onBack = onBack)
+            ResQNetTopBar(
+                title = "Emergency SOS",
+                subtitle = "Saves locally • Broadcasts BLE beacon • Relays via P2P",
+                onBack = onBack
+            )
         }
     ) { padding ->
         Column(
@@ -432,7 +521,7 @@ fun CreateSosScreen(
                         },
                         label = { Text("P$prio ${SeverityCalculator.labelForPriority(prio)}") },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = if (prio >= 4) SosRed else TealPrimary,
+                            selectedContainerColor = if (prio >= 4) SosRed else BrandIndigo,
                             selectedLabelColor = Color.White,
                             containerColor = CardSurface,
                             labelColor = TextPrimary
@@ -448,8 +537,8 @@ fun CreateSosScreen(
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 3,
                 maxLines = 5,
-                label = { Text("Describe hazard, floor, landmarks, medical need") },
-                placeholder = { Text("Optional — leave empty to transmit immediate SOS") }
+                label = { Text("Hazard details, floor, landmarks, medical need") },
+                placeholder = { Text("Optional — tap confirm below to broadcast immediately") }
             )
 
             SectionTitle("4. Affected & Injured People")
@@ -499,8 +588,7 @@ fun CreateSosScreen(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = CardSurface),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                border = BorderStroke(1.dp, CardBorder),
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(18.dp)
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -509,9 +597,9 @@ fun CreateSosScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.LocationOn, contentDescription = null, tint = TealPrimary)
+                            Icon(Icons.Default.LocationOn, contentDescription = null, tint = BrandIndigo)
                             Spacer(Modifier.width(8.dp))
-                            Text("Location Information", style = MaterialTheme.typography.titleMedium)
+                            Text("Location Coordinates", style = MaterialTheme.typography.titleMedium)
                         }
                         Switch(checked = includeLocation, onCheckedChange = { includeLocation = it })
                     }
@@ -519,32 +607,33 @@ fun CreateSosScreen(
                     val locText = when {
                         !includeLocation -> "Location omitted by user"
                         activeLocation != null ->
-                            "Confirmed: ${"%.5f".format(activeLocation!!.lat)}, ${"%.5f".format(activeLocation!!.lng)}"
-                        !hasLocationPermission() -> "Permission needed or edit manually"
-                        else -> "No cached GPS fix yet — tap Confirm / Edit Location"
+                            "Confirmed: ${"%.5f".format(activeLocation!!.lat)}, ${"%.5f".format(activeLocation!!.lng)}" +
+                                (activeLocation!!.acc?.let { " (±${it.toInt()}m)" } ?: "")
+                        !hasLocationPermission() -> "Permission needed or tap Edit Location"
+                        else -> "No cached GPS fix yet — tap Verify / Edit Location"
                     }
                     Text(locText, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
 
                     if (includeLocation) {
                         OutlinedButton(
                             onClick = { onOpenLocationConfirmation(activeLocation) },
-                            border = BorderStroke(1.dp, TealPrimary.copy(alpha = 0.5f))
+                            border = BorderStroke(1.dp, BrandIndigo.copy(alpha = 0.4f)),
+                            shape = RoundedCornerShape(12.dp)
                         ) {
-                            Icon(Icons.Default.EditLocationAlt, contentDescription = null, tint = TealPrimary)
+                            Icon(Icons.Default.EditLocationAlt, contentDescription = null, tint = BrandIndigo)
                             Spacer(Modifier.width(6.dp))
-                            Text("Confirm / Edit Location", color = TealPrimary)
+                            Text("Verify / Edit Location", color = BrandIndigo)
                         }
                     }
                 }
             }
 
-            // Optional Photo Attachment for S3
+            // Optional Scene Photo Attachment (AWS S3)
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = CardSurface),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                border = BorderStroke(1.dp, CardBorder),
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(18.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -556,42 +645,52 @@ fun CreateSosScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Optional Photo (AWS S3)", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = if (attachmentUri != null) "Photo attached — uploads when online" else "Attach scene photo (synced to S3 when online)",
+                            text = if (attachmentUri != null) "Attached — uploads to S3 when online" else "Attach scene photo (optional)",
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (attachmentUri != null) ConnectedGreen else TextSecondary
                         )
                     }
-                    OutlinedButton(onClick = { imagePicker.launch("image/*") }) {
-                        Icon(Icons.Default.AttachFile, contentDescription = null, tint = TealPrimary)
+                    OutlinedButton(onClick = { imagePicker.launch("image/*") }, shape = RoundedCornerShape(12.dp)) {
+                        Icon(Icons.Default.AttachFile, contentDescription = null, tint = BrandIndigo)
                         Spacer(Modifier.width(4.dp))
-                        Text(if (attachmentUri != null) "Change" else "Attach")
+                        Text(if (attachmentUri != null) "Change" else "Attach", color = BrandIndigo)
                     }
                 }
             }
 
-            Button(
-                onClick = {
-                    val canAttachLoc = includeLocation && (activeLocation != null || hasLocationPermission())
-                    onSubmitSos(
-                        selectedCategory,
-                        description.trim(),
-                        peopleCount,
-                        injuredCount,
-                        selectedPriority,
-                        canAttachLoc,
-                        activeLocation,
-                        attachmentUri
-                    )
-                },
+            // Red Gradient SOS Trigger
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(58.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = SosRed, contentColor = Color.White),
-                shape = RoundedCornerShape(16.dp)
+                    .height(58.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(SosGradient)
+                    .clickable(enabled = !submitting) {
+                        submitting = true
+                        val canAttachLoc = includeLocation && (activeLocation != null || hasLocationPermission())
+                        onSubmitSos(
+                            selectedCategory,
+                            description.trim(),
+                            peopleCount,
+                            injuredCount,
+                            selectedPriority,
+                            canAttachLoc,
+                            activeLocation,
+                            attachmentUri
+                        )
+                    },
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Sos, contentDescription = null)
-                Spacer(Modifier.width(10.dp))
-                Text("CONFIRM & SEND SOS", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Sos, contentDescription = null, tint = Color.White)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = if (submitting) "DISPATCHING SOS..." else "CONFIRM & BROADCAST SOS",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }
@@ -609,8 +708,7 @@ private fun StepperCard(
         modifier = modifier,
         colors = CardDefaults.cardColors(containerColor = CardSurface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = BorderStroke(1.dp, CardBorder),
-        shape = RoundedCornerShape(14.dp)
+        shape = RoundedCornerShape(18.dp)
     ) {
         Column(
             modifier = Modifier.padding(12.dp),

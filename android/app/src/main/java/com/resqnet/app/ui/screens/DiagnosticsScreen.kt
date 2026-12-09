@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.resqnet.app.data.local.SosEntity
 import com.resqnet.app.data.local.UserSettings
+import com.resqnet.app.data.network.BleDiscoveryManager
 import com.resqnet.app.data.network.MeshTransportState
 import com.resqnet.app.data.network.WifiDirectManager
 import com.resqnet.app.domain.model.CloudSyncStatus
@@ -48,11 +50,12 @@ import com.resqnet.app.ui.components.ResQNetTopBar
 import com.resqnet.app.ui.components.SectionTitle
 import com.resqnet.app.ui.components.StatusPill
 import com.resqnet.app.ui.theme.AppBackground
+import com.resqnet.app.ui.theme.BrandBlue
+import com.resqnet.app.ui.theme.BrandIndigo
 import com.resqnet.app.ui.theme.CardBorder
 import com.resqnet.app.ui.theme.CardSurface
 import com.resqnet.app.ui.theme.ConnectedGreen
 import com.resqnet.app.ui.theme.SosRed
-import com.resqnet.app.ui.theme.TealPrimary
 import com.resqnet.app.ui.theme.TextPrimary
 import com.resqnet.app.ui.theme.TextSecondary
 import com.resqnet.app.ui.theme.WarningAmber
@@ -101,8 +104,8 @@ fun DiagnosticsScreen(
         containerColor = AppBackground,
         topBar = {
             ResQNetTopBar(
-                title = "Connectivity Diagnostics",
-                subtitle = "Offline Radio, BLE, Room DB v3 & AWS Health",
+                title = "System Diagnostics",
+                subtitle = "BLE Beacons, Wi-Fi Direct, Room DB v4 & AWS",
                 onBack = onBack
             )
         }
@@ -122,16 +125,17 @@ fun DiagnosticsScreen(
                             onRetryDiscovery()
                         },
                         modifier = Modifier.weight(1f),
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = TealPrimary),
-                        shape = RoundedCornerShape(12.dp)
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandIndigo),
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("Run Checks & Scan")
+                        Text("Run Checks")
                     }
                     OutlinedButton(
                         onClick = {
-                            val missing = WifiDirectManager.missingRecommendedPermissions(context)
+                            val missing = (WifiDirectManager.missingRecommendedPermissions(context) +
+                                BleDiscoveryManager.missingBlePermissions(context)).distinct()
                             if (missing.isNotEmpty()) {
                                 permLauncher.launch(missing.toTypedArray())
                             } else {
@@ -140,11 +144,11 @@ fun DiagnosticsScreen(
                         },
                         modifier = Modifier.weight(1f),
                         border = BorderStroke(1.dp, CardBorder),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
-                        Icon(Icons.Default.Security, contentDescription = null, tint = TealPrimary)
+                        Icon(Icons.Default.Security, contentDescription = null, tint = BrandIndigo)
                         Spacer(Modifier.width(6.dp))
-                        Text("Permissions", color = TealPrimary)
+                        Text("Permissions", color = BrandIndigo)
                     }
                 }
             }
@@ -152,8 +156,8 @@ fun DiagnosticsScreen(
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = CardSurface),
-                    border = BorderStroke(1.dp, CardBorder),
-                    shape = RoundedCornerShape(14.dp)
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    shape = RoundedCornerShape(20.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionTitle("Hardware & System Checks")
@@ -163,14 +167,24 @@ fun DiagnosticsScreen(
                             color = if (transport.isWifiAdapterEnabled) ConnectedGreen else SosRed
                         )
                         DiagRow(
+                            label = "Bluetooth LE & Radio",
+                            value = if (transport.isBluetoothEnabled) "ENABLED" else "OFF",
+                            color = if (transport.isBluetoothEnabled) ConnectedGreen else WarningAmber
+                        )
+                        DiagRow(
                             label = "Wi-Fi Direct Hardware",
                             value = if (transport.isP2pHardwareSupported) "SUPPORTED" else "UNSUPPORTED",
                             color = if (transport.isP2pHardwareSupported) ConnectedGreen else SosRed
                         )
                         DiagRow(
-                            label = "P2P Required Permission",
-                            value = if (transport.hasP2pPermissions) "GRANTED" else "MISSING",
-                            color = if (transport.hasP2pPermissions) ConnectedGreen else SosRed
+                            label = "P2P & BLE Permissions",
+                            value = if (transport.hasP2pPermissions && transport.hasBlePermissions) "GRANTED" else "MISSING",
+                            color = if (transport.hasP2pPermissions && transport.hasBlePermissions) ConnectedGreen else WarningAmber
+                        )
+                        DiagRow(
+                            label = "Notification Permission",
+                            value = if (transport.hasNotificationPermission) "GRANTED" else "DENIED",
+                            color = if (transport.hasNotificationPermission) ConnectedGreen else WarningAmber
                         )
                         DiagRow(
                             label = "Location Permission (GPS)",
@@ -182,25 +196,30 @@ fun DiagnosticsScreen(
                             value = if (transport.isLocationServiceEnabled) "ON" else "OFF",
                             color = if (transport.isLocationServiceEnabled) ConnectedGreen else WarningAmber
                         )
+                        DiagRow(
+                            label = "Battery Optimization",
+                            value = if (transport.isBatteryOptimizationIgnored) "UNRESTRICTED" else "OPTIMIZED",
+                            color = if (transport.isBatteryOptimizationIgnored) ConnectedGreen else WarningAmber
+                        )
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = { openWifiSettingsPanel(context) },
                                 modifier = Modifier.weight(1f),
-                                border = BorderStroke(1.dp, CardBorder)
+                                shape = RoundedCornerShape(12.dp)
                             ) {
-                                Icon(Icons.Default.Wifi, contentDescription = null, tint = TealPrimary)
+                                Icon(Icons.Default.Wifi, contentDescription = null, tint = BrandIndigo)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Wi-Fi Settings", color = TealPrimary)
+                                Text("Wi-Fi Settings", color = BrandIndigo)
                             }
                             OutlinedButton(
                                 onClick = { openLocationSettings(context) },
                                 modifier = Modifier.weight(1f),
-                                border = BorderStroke(1.dp, CardBorder)
+                                shape = RoundedCornerShape(12.dp)
                             ) {
-                                Icon(Icons.Default.LocationOn, contentDescription = null, tint = TealPrimary)
+                                Icon(Icons.Default.LocationOn, contentDescription = null, tint = BrandIndigo)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Location Settings", color = TealPrimary)
+                                Text("Location", color = BrandIndigo)
                             }
                         }
                     }
@@ -210,11 +229,21 @@ fun DiagnosticsScreen(
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = CardSurface),
-                    border = BorderStroke(1.dp, CardBorder),
-                    shape = RoundedCornerShape(14.dp)
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    shape = RoundedCornerShape(20.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionTitle("Wi-Fi Direct, BLE, TCP & Database")
+                        SectionTitle("BLE Monitor, P2P, TCP, Room & AWS")
+                        DiagRow(
+                            label = "BLE Auto-Scan Status",
+                            value = if (transport.isBleScanning) "SCANNING (${transport.bleDetectedBeacons.size} alerts)" else "IDLE",
+                            color = if (transport.isBleScanning) ConnectedGreen else WarningAmber
+                        )
+                        DiagRow(
+                            label = "BLE SOS Beacons Active",
+                            value = "${transport.activeBroadcastBeaconCount} (${if (transport.isBleAdvertising) "TX" else "OFF"})",
+                            color = if (transport.isBleAdvertising) BrandBlue else TextSecondary
+                        )
                         DiagRow(
                             label = "P2P Channel Initialized",
                             value = if (transport.isP2pChannelInitialized) "READY" else "NOT READY",
@@ -224,67 +253,53 @@ fun DiagnosticsScreen(
                             label = "Discovery Status",
                             value = transport.discoveryStatus.name,
                             color = when (transport.discoveryStatus.name) {
-                                "ACTIVE", "SCANNING" -> TealPrimary
+                                "ACTIVE", "SCANNING" -> BrandIndigo
                                 "FAILED" -> SosRed
                                 else -> TextSecondary
                             }
                         )
                         DiagRow(
-                            label = "Discovered Wi-Fi Direct Peers",
+                            label = "Discovered P2P Peers",
                             value = "${transport.discoveredPeers.size}",
                             color = if (transport.discoveredPeers.isNotEmpty()) ConnectedGreen else TextPrimary
                         )
                         DiagRow(
-                            label = "BLE Radar Beacons",
-                            value = "${transport.blePeers.size} (${if (transport.isBluetoothEnabled) "BT ON" else "BT OFF"})",
-                            color = if (transport.blePeers.isNotEmpty()) ConnectedGreen else TextSecondary
-                        )
-                        DiagRow(
-                            label = "Group Connection Status",
+                            label = "Group Connection",
                             value = if (transport.isGroupFormed) "${transport.role.name} (${transport.groupOwnerIp ?: ""})" else "NOT CONNECTED",
                             color = if (transport.isGroupFormed) ConnectedGreen else WarningAmber
                         )
                         DiagRow(
-                            label = "TCP Port 8888 Status",
+                            label = "TCP Port 8888",
                             value = when {
                                 transport.tcpConnectedPeers.isNotEmpty() -> "CONNECTED (${transport.tcpConnectedPeers.size} socket)"
                                 transport.tcpServerListening -> "SERVER LISTENING"
                                 else -> "IDLE"
                             },
-                            color = if (transport.tcpConnectedPeers.isNotEmpty()) ConnectedGreen else TealPrimary
+                            color = if (transport.tcpConnectedPeers.isNotEmpty()) ConnectedGreen else BrandIndigo
                         )
                         DiagRow(
-                            label = "Foreground Mesh Service",
+                            label = "Foreground Monitor Service",
                             value = if (transport.foregroundServiceRunning) "ACTIVE" else "STANDBY",
                             color = if (transport.foregroundServiceRunning) ConnectedGreen else WarningAmber
                         )
                         DiagRow(
-                            label = "Room Database (v3)",
+                            label = "Room Database (v4)",
                             value = "READY (${reports.size} records)",
                             color = ConnectedGreen
                         )
                         DiagRow(
-                            label = "AWS Internet Backhaul",
+                            label = "AWS Backhaul",
                             value = if (isInternetAvailable) "REACHABLE" else "OFFLINE",
                             color = if (isInternetAvailable) ConnectedGreen else WarningAmber
                         )
                         DiagRow(
-                            label = "AWS Endpoint Configured",
-                            value = if (settings.cloudApiUrl.isNotBlank()) "YES" else "NO",
-                            color = if (settings.cloudApiUrl.isNotBlank()) ConnectedGreen else WarningAmber
-                        )
-                        DiagRow(
-                            label = "Cloud Queue Counts",
+                            label = "AWS Queue Counts",
                             value = "P:$pendingCount • S:$syncedCount • F:$failedCount",
                             color = TextPrimary
                         )
                         if (!transport.lastError.isNullOrBlank()) {
                             Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Last Error: ${transport.lastError}",
-                                color = SosRed,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+                            Text("Last Error: ${transport.lastError}", color = SosRed, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
@@ -295,7 +310,7 @@ fun DiagnosticsScreen(
             if (transport.diagnosticLogs.isEmpty()) {
                 item {
                     Text(
-                        text = "No diagnostic log lines recorded yet. Tap Run Checks & Scan above.",
+                        text = "No diagnostic log lines recorded yet. Tap Run Checks above.",
                         color = TextSecondary,
                         style = MaterialTheme.typography.bodyMedium
                     )
