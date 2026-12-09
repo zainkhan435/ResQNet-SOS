@@ -13,6 +13,9 @@ import android.media.RingtoneManager
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import com.resqnet.app.MainActivity
 import com.resqnet.app.R
@@ -188,6 +191,22 @@ class ResQNetMeshService : Service() {
 
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         mgr.notify(BLE_NOTIFICATION_BASE_ID + (detection.beaconTagHex.hashCode() and 0x7FFF), notif)
+        triggerSosVibrationPulse()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun triggerSosVibrationPulse() {
+        runCatching {
+            val pattern = longArrayOf(0L, 400L, 120L, 400L, 120L, 600L)
+            val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vibrator?.hasVibrator() == true) {
+                vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+            }
+        }
     }
 
     private fun showCompleteSosReceivedNotification(sos: SosEntity, quietUpdate: Boolean) {

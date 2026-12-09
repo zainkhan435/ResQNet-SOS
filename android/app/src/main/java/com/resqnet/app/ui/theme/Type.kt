@@ -7,37 +7,41 @@ import androidx.compose.ui.unit.sp
 
 val ResQNetTypography = Typography(
     headlineLarge = TextStyle(
-        fontSize = 26.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.5).sp,
-        lineHeight = 32.sp
+        fontSize = 24.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.4).sp,
+        lineHeight = 30.sp
     ),
     headlineMedium = TextStyle(
-        fontSize = 20.sp,
+        fontSize = 19.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.3).sp,
-        lineHeight = 26.sp
+        letterSpacing = (-0.25).sp,
+        lineHeight = 25.sp
     ),
     titleLarge = TextStyle(
-        fontSize = 18.sp,
+        fontSize = 17.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.2).sp
+        letterSpacing = (-0.15).sp,
+        lineHeight = 23.sp
     ),
     titleMedium = TextStyle(
-        fontSize = 15.sp,
-        fontWeight = FontWeight.SemiBold
+        fontSize = 14.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        lineHeight = 20.sp
     ),
     bodyLarge = TextStyle(
-        fontSize = 15.sp,
-        lineHeight = 22.sp
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Normal,
+        lineHeight = 20.sp
     ),
     bodyMedium = TextStyle(
-        fontSize = 13.sp,
-        lineHeight = 18.sp
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.Normal,
+        lineHeight = 17.sp
     ),
     labelMedium = TextStyle(
-        fontSize = 12.sp,
+        fontSize = 11.5.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.2.sp
+        letterSpacing = 0.1.sp
     )
 )

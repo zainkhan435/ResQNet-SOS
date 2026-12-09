@@ -1,20 +1,26 @@
 package com.resqnet.app
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.resqnet.app.data.network.ResQNetMeshService
 import com.resqnet.app.ui.navigation.ResQNetNavGraph
@@ -28,7 +34,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        )
         runCatching { ResQNetMeshService.start(this) }
         handleNotificationIntent(intent)
 
@@ -45,25 +54,28 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Scaffold(
-                    containerColor = AppBackground,
-                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
-                ) { innerPadding ->
-                    Box(
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(AppBackground)
+                ) {
+                    ResQNetNavGraph(
+                        viewModel = vm,
+                        openNearbySignal = deepLinkOpenNearbyState.value,
+                        openSosIdSignal = deepLinkSosIdState.value,
+                        onConsumedSignals = {
+                            deepLinkOpenNearbyState.value = false
+                            deepLinkSosIdState.value = null
+                        }
+                    )
+                    SnackbarHost(
+                        hostState = snackbarHostState,
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                    ) {
-                        ResQNetNavGraph(
-                            viewModel = vm,
-                            openNearbySignal = deepLinkOpenNearbyState.value,
-                            openSosIdSignal = deepLinkSosIdState.value,
-                            onConsumedSignals = {
-                                deepLinkOpenNearbyState.value = false
-                                deepLinkSosIdState.value = null
-                            }
-                        )
-                    }
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .imePadding()
+                            .padding(bottom = 12.dp)
+                    )
                 }
             }
         }

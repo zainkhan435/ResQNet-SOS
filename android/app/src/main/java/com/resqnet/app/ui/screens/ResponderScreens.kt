@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,7 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DoneAll
@@ -101,6 +102,7 @@ fun EmergencyDetailsScreen(
 
     Scaffold(
         containerColor = AppBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             ResQNetTopBar(
                 title = "Emergency Tracking",
@@ -116,12 +118,16 @@ fun EmergencyDetailsScreen(
             return@Scaffold
         }
 
-        val relayPath = report.relayPathList().ifEmpty { listOf(report.senderName ?: report.originDeviceId) }
+        val connectedNodes = (report.relayPathList() + report.reachedDevicesList())
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .ifEmpty { listOf(report.senderName ?: report.originDeviceId) }
         val reachedDevices = report.reachedDevicesList()
         val isQueuedOrBeyond = report.localStatus.rank >= LocalDeliveryStatus.QUEUED.rank
         val isSent = report.localStatus.rank >= LocalDeliveryStatus.SENDING.rank
         val isDelivered = report.localStatus.rank >= LocalDeliveryStatus.DELIVERED_TO_PEER.rank
-        val isRelayed = report.forwardedThroughRelay || report.forwardedToCount > 0 || relayPath.size > 1
+        val isRelayed = report.forwardedThroughRelay || report.forwardedToCount > 0 || connectedNodes.size >= 3
         val isAcked = report.ackStatus != AckStatus.NONE
         val isSyncedAws = report.cloudStatus == CloudSyncStatus.SYNCED_TO_AWS
 
@@ -129,12 +135,13 @@ fun EmergencyDetailsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             SoftCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SeverityBadge(report.priority)
                         StatusPill(report.category.label, BrandIndigo)
@@ -152,60 +159,29 @@ fun EmergencyDetailsScreen(
                 }
             }
 
-            // Device A -> B -> C Relay Visual
+            // Connected Devices Only (Never shows unreached/pending fake C or B slots!)
             SoftCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Device A → B → C Relay (TTL ${report.ttl})", style = MaterialTheme.typography.titleMedium)
+                        val chainTitle = when (connectedNodes.size) {
+                            1 -> "Origin Device (TTL ${report.ttl})"
+                            2 -> "Connected Devices (2)"
+                            else -> "Relay Chain (${connectedNodes.size} Connected)"
+                        }
+                        Text(chainTitle, style = MaterialTheme.typography.titleMedium)
                         StatusPill(
                             text = "${reachedDevices.size} Reached",
                             color = if (reachedDevices.isNotEmpty()) ConnectedGreen else WarningAmber
                         )
                     }
 
-                    RelayVisualChain(relayPath = relayPath)
+                    RelayVisualChain(connectedNodes = connectedNodes)
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        relayPath.forEachIndexed { idx, node ->
-                            Surface(
-                                color = BrandSoft,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.align(Alignment.CenterVertically)
-                            ) {
-                                Text(
-                                    text = node,
-                                    color = BrandIndigo,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                            if (idx < relayPath.lastIndex) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                    contentDescription = "to",
-                                    tint = BrandBlue,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .align(Alignment.CenterVertically)
-                                )
-                            }
-                        }
-                    }
-
-                    if (reachedDevices.isNotEmpty()) {
-                        Text(
-                            text = "Confirmed Devices: ${reachedDevices.joinToString(", ")}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
-                        )
-                    } else {
+                    if (reachedDevices.isEmpty()) {
                         OutlinedButton(onClick = onOpenNearby, shape = RoundedCornerShape(999.dp)) {
                             Text("Open Nearby Devices to Transfer", color = BrandIndigo)
                         }
@@ -215,7 +191,7 @@ fun EmergencyDetailsScreen(
 
             // All 8 Milestones
             SoftCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SectionTitle("Delivery & Broadcast Milestones")
                     TrackingStepRow("1. Saved locally (Room DB)", true, ConnectedGreen)
                     TrackingStepRow("2. Emergency beacon broadcast (BLE)", report.beaconBroadcasted, BrandBlue)
@@ -223,13 +199,13 @@ fun EmergencyDetailsScreen(
                     TrackingStepRow("4. Queued for P2P transfer", isQueuedOrBeyond, if (isSent) ConnectedGreen else WarningAmber)
                     TrackingStepRow("5. Sent to peer (Wi-Fi Direct TCP)", isSent, BrandBlue)
                     TrackingStepRow("6. Delivered to peer (HAVE receipt)", isDelivered, ConnectedGreen)
-                    TrackingStepRow("7. Forwarded through relay (A → B → C)", isRelayed, BrandIndigo)
+                    TrackingStepRow("7. Forwarded through relay", isRelayed, BrandIndigo)
                     TrackingStepRow("8. Synchronized with AWS Cloud", isSyncedAws, if (isSyncedAws) ConnectedGreen else WarningAmber)
                 }
             }
 
             SoftCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Location & Media", style = MaterialTheme.typography.titleMedium)
                     if (report.latitude != null && report.longitude != null) {
                         Text(
@@ -320,86 +296,106 @@ fun EmergencyDetailsScreen(
 }
 
 @Composable
-private fun RelayVisualChain(relayPath: List<String>) {
-    val displaySlots = listOf(
-        relayPath.getOrNull(0) ?: "Device A",
-        relayPath.getOrNull(1) ?: "Relay B",
-        relayPath.getOrNull(2) ?: "Node C"
-    )
-    val reachedCount = relayPath.size
-
+private fun RelayVisualChain(connectedNodes: List<String>) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(SubtleSurface)
-            .padding(14.dp)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(38.dp)
-                    .padding(horizontal = 28.dp)
-            ) {
-                val midY = size.height / 2f
-                drawLine(
-                    color = CardBorder,
-                    start = Offset(0f, midY),
-                    end = Offset(size.width, midY),
-                    strokeWidth = 6f,
-                    cap = StrokeCap.Round
-                )
-                val activeFrac = when {
-                    reachedCount >= 3 -> 1f
-                    reachedCount == 2 -> 0.5f
-                    else -> 0.05f
-                }
-                drawLine(
-                    brush = PrimaryGradient,
-                    start = Offset(0f, midY),
-                    end = Offset(size.width * activeFrac, midY),
-                    strokeWidth = 7f,
-                    cap = StrokeCap.Round
-                )
-            }
-
+        if (connectedNodes.size == 1) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                displaySlots.forEachIndexed { idx, label ->
-                    val reached = idx < reachedCount
-                    val shortTag = ('A' + idx).toString()
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.width(84.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(if (reached) BrandIndigo else CardSurface),
-                            contentAlignment = Alignment.Center
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(BrandIndigo),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("A", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+                Column {
+                    Text(
+                        text = connectedNodes.first(),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Origin saved locally — awaiting peer connection",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                }
+            }
+        } else {
+            val visibleNodes = connectedNodes.take(4)
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .padding(horizontal = 24.dp)
+                ) {
+                    val midY = size.height / 2f
+                    drawLine(
+                        brush = PrimaryGradient,
+                        start = Offset(0f, midY),
+                        end = Offset(size.width, midY),
+                        strokeWidth = 6f,
+                        cap = StrokeCap.Round
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    visibleNodes.forEachIndexed { idx, label ->
+                        val badgeColor = if (idx == 0) BrandIndigo else ConnectedGreen
+                        val letter = ('A' + idx).toString()
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.weight(1f)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(badgeColor),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = letter,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
                             Text(
-                                text = shortTag,
-                                color = if (reached) Color.White else TextSecondary,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = if (reached) label else "Pending $shortTag",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (reached) TextPrimary else TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
+            }
+            if (connectedNodes.size > 4) {
+                Text(
+                    text = "+ ${connectedNodes.size - 4} more device(s) connected",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
             }
         }
     }
@@ -466,6 +462,7 @@ fun MessageHistoryScreen(
 
     Scaffold(
         containerColor = AppBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             ResQNetTopBar(
                 title = "History",
@@ -478,8 +475,8 @@ fun MessageHistoryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
                 SegmentedPillRow(

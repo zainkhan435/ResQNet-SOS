@@ -274,18 +274,22 @@ class BleDiscoveryManager(
 
         if (!snap.isScanning) {
             scanner = ad.bluetoothLeScanner
-            val filter = ScanFilter.Builder().setServiceUuid(RESQNET_SERVICE_UUID).build()
-            val scanMode = if (activeEmergencySpecs.isNotEmpty() || activeDetections.isNotEmpty()) {
-                ScanSettings.SCAN_MODE_LOW_LATENCY
-            } else {
-                ScanSettings.SCAN_MODE_LOW_POWER
-            }
+            val uuidFilter = ScanFilter.Builder().setServiceUuid(RESQNET_SERVICE_UUID).build()
+            val dataFilter = ScanFilter.Builder()
+                .setServiceData(
+                    RESQNET_SERVICE_UUID,
+                    byteArrayOf('R'.code.toByte(), 'Q'.code.toByte()),
+                    byteArrayOf(0xFF.toByte(), 0xFF.toByte())
+                )
+                .build()
             val settings = ScanSettings.Builder()
-                .setScanMode(scanMode)
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
+                .setNumOfMatches(ScanSettings.MATCH_NUM_ONE_ADVERTISEMENT)
                 .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
                 .build()
             runCatching {
-                scanner?.startScan(listOf(filter), settings, scanCallback)
+                scanner?.startScan(listOf(uuidFilter, dataFilter), settings, scanCallback)
                 _snapshot.update {
                     it.copy(
                         isScanning = true,

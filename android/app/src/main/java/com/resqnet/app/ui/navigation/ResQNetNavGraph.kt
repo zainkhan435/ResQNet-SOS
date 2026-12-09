@@ -1,5 +1,8 @@
 package com.resqnet.app.ui.navigation
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
@@ -16,7 +19,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -25,6 +32,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.resqnet.app.data.network.BleDiscoveryManager
+import com.resqnet.app.data.network.WifiDirectManager
 import com.resqnet.app.domain.model.GeoLocation
 import com.resqnet.app.domain.model.UserRole
 import com.resqnet.app.ui.screens.AppInfoScreen
@@ -78,6 +87,7 @@ fun ResQNetNavGraph(
     openSosIdSignal: String? = null,
     onConsumedSignals: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val navController = rememberNavController()
     val settings by viewModel.settings.collectAsState()
     val transport by viewModel.transportState.collectAsState()
@@ -91,6 +101,30 @@ fun ResQNetNavGraph(
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+
+    var askedInitialPermissions by rememberSaveable { mutableStateOf(false) }
+    val permLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshEnvironmentState()
+    }
+
+    // Request BLE + Notification + Wi-Fi Direct permissions once upon reaching Home so background auto-alerts work immediately
+    LaunchedEffect(settings.onboardingCompleted, currentRoute) {
+        if (!askedInitialPermissions &&
+            settings.onboardingCompleted &&
+            (currentRoute == Routes.CITIZEN_HOME || currentRoute == Routes.RESPONDER_DASHBOARD)
+        ) {
+            askedInitialPermissions = true
+            val missing = (WifiDirectManager.missingRecommendedPermissions(context) +
+                BleDiscoveryManager.missingBlePermissions(context)).distinct()
+            if (missing.isNotEmpty()) {
+                permLauncher.launch(missing.toTypedArray())
+            } else {
+                viewModel.refreshEnvironmentState()
+            }
+        }
+    }
 
     LaunchedEffect(openNearbySignal, openSosIdSignal, currentRoute) {
         if (currentRoute == null || currentRoute == Routes.SPLASH) return@LaunchedEffect
@@ -119,6 +153,7 @@ fun ResQNetNavGraph(
 
     Scaffold(
         containerColor = AppBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             if (currentRoute in bottomTabRoutes) {
                 NavigationBar(
@@ -166,7 +201,7 @@ fun ResQNetNavGraph(
         NavHost(
             navController = navController,
             startDestination = Routes.SPLASH,
-            modifier = Modifier.padding(innerPadding)
+            modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())
         ) {
             composable(Routes.SPLASH) {
                 SplashScreen(
