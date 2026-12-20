@@ -380,6 +380,24 @@ class NativeLocationEntry {
       );
 }
 
+class NativePeerPin {
+  final String deviceId;
+  final String safetyNumber;
+  final String keyTag;
+
+  const NativePeerPin({
+    required this.deviceId,
+    required this.safetyNumber,
+    required this.keyTag,
+  });
+
+  factory NativePeerPin.fromJson(Map<String, dynamic> j) => NativePeerPin(
+        deviceId: j['deviceId']?.toString() ?? '',
+        safetyNumber: j['safetyNumber']?.toString() ?? '',
+        keyTag: j['keyTag']?.toString() ?? '',
+      );
+}
+
 class NativeSnapshot {
   final String deviceId;
   final String displayName;
@@ -389,6 +407,7 @@ class NativeSnapshot {
   final String preferredLanguage;
   final String cloudApiUrl;
   final String springBootApiUrl;
+  final String ownKeyFingerprint;
   final bool isOnline;
   final bool isWifiEnabled;
   final bool isBluetoothEnabled;
@@ -408,6 +427,7 @@ class NativeSnapshot {
   final List<NativeDeviceHeartbeat> heartbeats;
   final NativeEmergencyCard? emergencyCard;
   final List<NativeLocationEntry> locationHistory;
+  final List<NativePeerPin> peerPins;
 
   const NativeSnapshot({
     this.deviceId = 'dev-local',
@@ -418,6 +438,7 @@ class NativeSnapshot {
     this.preferredLanguage = 'en',
     this.cloudApiUrl = '',
     this.springBootApiUrl = '',
+    this.ownKeyFingerprint = 'UNINITIALIZED',
     this.isOnline = false,
     this.isWifiEnabled = false,
     this.isBluetoothEnabled = false,
@@ -437,6 +458,7 @@ class NativeSnapshot {
     this.heartbeats = const [],
     this.emergencyCard,
     this.locationHistory = const [],
+    this.peerPins = const [],
   });
 
   factory NativeSnapshot.fromJson(Map<String, dynamic> j) {
@@ -450,6 +472,7 @@ class NativeSnapshot {
     final rawHeartbeats = (j['heartbeats'] as List?) ?? const [];
     final rawCard = j['emergencyCard'];
     final rawLocs = (j['locationHistory'] as List?) ?? const [];
+    final rawPins = (j['peerPins'] as List?) ?? const [];
     return NativeSnapshot(
       deviceId: j['deviceId']?.toString() ?? 'dev-local',
       displayName: j['displayName']?.toString() ?? 'ResQNet Unit',
@@ -459,6 +482,7 @@ class NativeSnapshot {
       preferredLanguage: j['preferredLanguage']?.toString() ?? 'en',
       cloudApiUrl: j['cloudApiUrl']?.toString() ?? '',
       springBootApiUrl: j['springBootApiUrl']?.toString() ?? '',
+      ownKeyFingerprint: j['ownKeyFingerprint']?.toString() ?? 'ECDH-P256',
       isOnline: j['isOnline'] == true,
       isWifiEnabled: j['isWifiEnabled'] == true,
       isBluetoothEnabled: j['isBluetoothEnabled'] == true,
@@ -506,6 +530,10 @@ class NativeSnapshot {
       locationHistory: rawLocs
           .whereType<Map>()
           .map((e) => NativeLocationEntry.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      peerPins: rawPins
+          .whereType<Map>()
+          .map((e) => NativePeerPin.fromJson(Map<String, dynamic>.from(e)))
           .toList(),
     );
   }
@@ -778,6 +806,12 @@ class NativeBridgeClient {
   Future<void> setSpringBootApiUrl(String url) async {
     try {
       await _method.invokeMethod('setSpringBootApiUrl', {'url': url});
+    } catch (_) {}
+  }
+
+  Future<void> clearPeerPin(String peerDeviceId) async {
+    try {
+      await _method.invokeMethod('clearPeerPin', {'peerDeviceId': peerDeviceId});
     } catch (_) {}
   }
 

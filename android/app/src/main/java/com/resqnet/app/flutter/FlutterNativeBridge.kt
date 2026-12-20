@@ -120,6 +120,16 @@ class FlutterNativeBridge(
                     put("tcpPeersCount", transport.tcpConnectedPeers.size)
                     put("blePeersCount", transport.blePeers.size)
                     put("bleEmergencyCount", transport.bleDetectedBeacons.size)
+                    put("ownKeyFingerprint", com.resqnet.app.security.OfflineSecurityManager.getOwnKeyTag())
+                    put("peerPins", buildJsonArray {
+                        com.resqnet.app.security.OfflineSecurityManager.getPinnedPeerSafetyEntries().forEach { pin ->
+                            add(buildJsonObject {
+                                put("deviceId", pin.deviceId)
+                                put("safetyNumber", pin.safetyNumber)
+                                put("keyTag", pin.keyTag)
+                            })
+                        }
+                    })
                     put("totalReports", reports.size)
                     put("reports", buildJsonArray {
                         reports.take(50).forEach { r ->
@@ -553,6 +563,15 @@ class FlutterNativeBridge(
             "setSpringBootApiUrl" -> {
                 val url = call.argument<String>("url").orEmpty().trim()
                 vm.updateSpringBootUrl(url)
+                result.success(true)
+            }
+
+            "clearPeerPin" -> {
+                val peerId = call.argument<String>("peerDeviceId").orEmpty().trim()
+                if (peerId.isNotEmpty()) {
+                    com.resqnet.app.security.OfflineSecurityManager.clearPeerSession(peerId, removePin = true)
+                    startObservingNativeState()
+                }
                 result.success(true)
             }
 

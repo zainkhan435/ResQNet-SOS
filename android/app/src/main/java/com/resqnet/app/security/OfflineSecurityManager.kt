@@ -230,6 +230,33 @@ object OfflineSecurityManager {
         return "${digits.substring(0, 4)}-${digits.substring(4, 8)}-${digits.substring(8, 12)}"
     }
 
+    data class PinnedPeerSafetyInfo(
+        val deviceId: String,
+        val safetyNumber: String,
+        val keyTag: String
+    )
+
+    fun getOwnPublicKeyB64(): String = encodePublicKey(getOrCreateLocalIdentity().public)
+
+    fun getOwnKeyTag(): String =
+        sha256Hex(getOrCreateLocalIdentity().public.encoded).take(12).uppercase()
+
+    fun getSafetyNumberForPeer(peerDeviceId: String): String? {
+        val peerPub = peerPublicKeys[peerDeviceId] ?: return null
+        return computeSafetyNumber(getOwnPublicKeyB64(), peerPub)
+    }
+
+    fun getPinnedPeerSafetyEntries(): List<PinnedPeerSafetyInfo> {
+        val ownPub = getOwnPublicKeyB64()
+        return peerPublicKeys.entries
+            .sortedBy { it.key }
+            .map { (deviceId, peerPub) ->
+                val safety = computeSafetyNumber(ownPub, peerPub)
+                val keyTag = sha256Hex(b64Dec.decode(peerPub)).take(8).uppercase()
+                PinnedPeerSafetyInfo(deviceId = deviceId, safetyNumber = safety, keyTag = keyTag)
+            }
+    }
+
     fun getPeerSessionKey(peerDeviceId: String): ByteArray? = peerSessionKeys[peerDeviceId]
     fun getPeerPublicKeyB64(peerDeviceId: String): String? = peerPublicKeys[peerDeviceId]
 

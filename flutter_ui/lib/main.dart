@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'l10n.dart';
 import 'native_bridge.dart';
 import 'screens/chat_hub_screen.dart';
@@ -47,7 +49,15 @@ class _ResQNetFlutterAppState extends State<ResQNetFlutterApp> {
             seedColor: const Color(0xFF4F46E5),
             brightness: Brightness.light,
           ),
-          scaffoldBackgroundColor: const Color(0xFFFAFAFD),
+          scaffoldBackgroundColor: const Color(0xFFF6F7FB),
+          cardTheme: CardThemeData(
+            elevation: 0,
+            color: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: BorderSide(color: Colors.grey.shade200),
+            ),
+          ),
         );
 
         final darkTheme = ThemeData(
@@ -56,6 +66,13 @@ class _ResQNetFlutterAppState extends State<ResQNetFlutterApp> {
           colorScheme: ColorScheme.fromSeed(
             seedColor: const Color(0xFF6366F1),
             brightness: Brightness.dark,
+          ),
+          cardTheme: CardThemeData(
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+            ),
           ),
         );
 
@@ -429,6 +446,18 @@ class _SosComposerSheetState extends State<_SosComposerSheet> {
                 ),
               ],
             ),
+            if (_photoUri != null && File(_photoUri!).existsSync()) ...[
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.file(
+                  File(_photoUri!),
+                  height: 110,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                ),
+              ),
+            ],
             const SizedBox(height: 14),
             FilledButton(
               style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
@@ -455,23 +484,57 @@ class _SosComposerSheetState extends State<_SosComposerSheet> {
   }
 }
 
-class _TriageTab extends StatelessWidget {
+class _TriageTab extends StatefulWidget {
   final NativeSnapshot snapshot;
   final NativeBridgeClient bridge;
 
   const _TriageTab({required this.snapshot, required this.bridge});
 
   @override
+  State<_TriageTab> createState() => _TriageTabState();
+}
+
+class _TriageTabState extends State<_TriageTab> {
+  String _filter = 'ALL'; // ALL | ACTIVE | RESOLVED
+
+  @override
   Widget build(BuildContext context) {
+    final filtered = widget.snapshot.reports.where((r) {
+      if (_filter == 'ACTIVE') return r.ackStatus != 'RESOLVED';
+      if (_filter == 'RESOLVED') return r.ackStatus == 'RESOLVED';
+      return true;
+    }).toList();
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         const Text('Responder Triage & Message History', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
         const SizedBox(height: 8),
-        if (snapshot.reports.isEmpty)
-          const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No incident history yet.')))
+        Wrap(
+          spacing: 8,
+          children: [
+            ChoiceChip(
+              label: Text('All (${widget.snapshot.reports.length})'),
+              selected: _filter == 'ALL',
+              onSelected: (_) => setState(() => _filter = 'ALL'),
+            ),
+            ChoiceChip(
+              label: Text('Active (${widget.snapshot.reports.where((r) => r.ackStatus != 'RESOLVED').length})'),
+              selected: _filter == 'ACTIVE',
+              onSelected: (_) => setState(() => _filter = 'ACTIVE'),
+            ),
+            ChoiceChip(
+              label: Text('Resolved (${widget.snapshot.reports.where((r) => r.ackStatus == 'RESOLVED').length})'),
+              selected: _filter == 'RESOLVED',
+              onSelected: (_) => setState(() => _filter = 'RESOLVED'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (filtered.isEmpty)
+          const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No incident history matching filter.')))
         else
-          ...snapshot.reports.map((r) => _SosSummaryTile(report: r, bridge: bridge, expandedControls: true)),
+          ...filtered.map((r) => _SosSummaryTile(report: r, bridge: widget.bridge, expandedControls: true)),
       ],
     );
   }
@@ -513,11 +576,31 @@ class _SosSummaryTile extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(report.description),
-            const SizedBox(height: 6),
-            Text(
-              'Cloud: ${report.cloudStatus} • Ack: ${report.ackStatus}'
-              '${report.claimedByResponderName != null ? ' • Claimed by ${report.claimedByResponderName}' : ''}',
-              style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.secondary),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                _pill(
+                  context,
+                  report.cloudStatus,
+                  report.cloudStatus == 'SYNCED_TO_AWS' ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
+                  report.cloudStatus == 'SYNCED_TO_AWS' ? const Color(0xFF166534) : const Color(0xFF92400E),
+                ),
+                _pill(
+                  context,
+                  'Ack: ${report.ackStatus}',
+                  report.ackStatus == 'RESOLVED' ? const Color(0xFFDCFCE7) : const Color(0xFFEEF2FF),
+                  report.ackStatus == 'RESOLVED' ? const Color(0xFF166534) : const Color(0xFF3730A3),
+                ),
+                if (report.claimedByResponderName != null)
+                  _pill(
+                    context,
+                    'Claimed: ${report.claimedByResponderName}',
+                    const Color(0xFFE0F2FE),
+                    const Color(0xFF075985),
+                  ),
+              ],
             ),
             if (expandedControls) ...[
               const SizedBox(height: 8),
@@ -548,6 +631,14 @@ class _SosSummaryTile extends StatelessWidget {
       ),
     );
   }
+
+  Widget _pill(BuildContext context, String label, Color bg, Color fg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
+      child: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: fg)),
+    );
+  }
 }
 
 class _ProfileAndAiTab extends StatefulWidget {
@@ -564,6 +655,7 @@ class _ProfileAndAiTabState extends State<_ProfileAndAiTab> {
   final _aiPromptCtrl = TextEditingController();
   String _aiResponse = '';
   String _aiProvider = '';
+  bool _aiLoading = false;
 
   final _bloodCtrl = TextEditingController();
   final _medCtrl = TextEditingController();
@@ -633,47 +725,113 @@ class _ProfileAndAiTabState extends State<_ProfileAndAiTab> {
                   spacing: 8,
                   children: [
                     FilledButton(
-                      onPressed: () async {
-                        final res = await widget.bridge.askAi(
-                          task: 'ASSIST',
-                          text: _aiPromptCtrl.text,
-                          targetLanguage: lang,
-                          provider: 'GEMINI',
-                        );
-                        if (mounted) {
-                          setState(() {
-                            _aiProvider = res['provider']?.toString() ?? 'Offline';
-                            _aiResponse = res['output']?.toString() ?? '';
-                          });
-                        }
-                      },
-                      child: const Text('Ask Gemini / Offline'),
+                      onPressed: _aiLoading
+                          ? null
+                          : () async {
+                              setState(() => _aiLoading = true);
+                              final res = await widget.bridge.askAi(
+                                task: 'ASSIST',
+                                text: _aiPromptCtrl.text,
+                                targetLanguage: lang,
+                                provider: 'GEMINI',
+                              );
+                              if (mounted) {
+                                setState(() {
+                                  _aiLoading = false;
+                                  _aiProvider = res['provider']?.toString() ?? 'Offline';
+                                  _aiResponse = res['output']?.toString() ?? '';
+                                });
+                              }
+                            },
+                      child: Text(_aiLoading ? 'Querying...' : 'Ask Gemini / Offline'),
                     ),
                     OutlinedButton(
-                      onPressed: () async {
-                        final res = await widget.bridge.askAi(
-                          task: 'TRANSLATE',
-                          text: _aiPromptCtrl.text,
-                          targetLanguage: lang,
-                          provider: 'OPENAI',
-                        );
-                        if (mounted) {
-                          setState(() {
-                            _aiProvider = res['provider']?.toString() ?? 'Offline';
-                            _aiResponse = res['output']?.toString() ?? '';
-                          });
-                        }
-                      },
+                      onPressed: _aiLoading
+                          ? null
+                          : () async {
+                              setState(() => _aiLoading = true);
+                              final res = await widget.bridge.askAi(
+                                task: 'TRANSLATE',
+                                text: _aiPromptCtrl.text,
+                                targetLanguage: lang,
+                                provider: 'OPENAI',
+                              );
+                              if (mounted) {
+                                setState(() {
+                                  _aiLoading = false;
+                                  _aiProvider = res['provider']?.toString() ?? 'Offline';
+                                  _aiResponse = res['output']?.toString() ?? '';
+                                });
+                              }
+                            },
                       child: const Text('OpenAI / Translate'),
                     ),
                   ],
                 ),
+                if (_aiLoading) ...[
+                  const SizedBox(height: 10),
+                  const LinearProgressIndicator(),
+                ],
                 if (_aiResponse.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Text('Source: $_aiProvider', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
                   const SizedBox(height: 4),
                   Text(_aiResponse),
                 ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.verified_user, color: Color(0xFF059669), size: 20),
+                    const SizedBox(width: 6),
+                    const Expanded(
+                      child: Text('Offline E2E Security & TOFU Peer Keys',
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                    ),
+                    Text(snap.ownKeyFingerprint,
+                        style: const TextStyle(fontFamily: 'monospace', fontSize: 11, fontWeight: FontWeight.w600)),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'ECDH P-256 + ECDSA identity with AES-256-GCM encryption. Compare 12-digit Safety Numbers offline to prevent active first-contact MITM.',
+                  style: TextStyle(fontSize: 12),
+                ),
+                if (snap.peerPins.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Text('No pinned peer keys yet — exchange happens automatically on Wi-Fi Direct connect.',
+                        style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic)),
+                  )
+                else
+                  ...snap.peerPins.map(
+                    (p) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(p.deviceId, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                      subtitle: Text('Safety # ${p.safetyNumber} • Key ${p.keyTag}',
+                          style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+                      trailing: IconButton(
+                        tooltip: 'Copy Safety Number',
+                        icon: const Icon(Icons.copy, size: 18),
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: p.safetyNumber));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Copied Safety # ${p.safetyNumber}')),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),

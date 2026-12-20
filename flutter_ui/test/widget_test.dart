@@ -24,6 +24,7 @@ void main() {
     await tester.tap(find.text('Profile'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Emergency AI Guide'), findsOneWidget);
+    expect(find.textContaining('Offline E2E Security & TOFU Peer Keys'), findsOneWidget);
   });
 
   test('Multilingual catalog includes 6 supported languages', () {
@@ -32,10 +33,14 @@ void main() {
     }
   });
 
-  test('NativeSnapshot decodes all persisted Room EventChannel streams', () {
+  test('NativeSnapshot decodes all persisted Room EventChannel streams and TOFU peer pins', () {
     final snap = NativeSnapshot.fromJson({
       'deviceId': 'dev-a',
       'displayName': 'Phone A',
+      'ownKeyFingerprint': 'A1B2C3D4E5F6',
+      'peerPins': [
+        {'deviceId': 'dev-b', 'safetyNumber': '1234-5678-9012', 'keyTag': '9F8E7D6C'}
+      ],
       'blePeers': [
         {'deviceName': 'Peer B', 'deviceAddress': 'AA:BB', 'rssi': -61, 'isEmergencyBeacon': true, 'priority': 5}
       ],
@@ -76,5 +81,7 @@ void main() {
     expect(snap.heartbeats.single.reachabilityStatus, 'MISSING_ALERT');
     expect(snap.emergencyCard?.bloodGroup, 'O+');
     expect(snap.locationHistory.single.lat, 24.86);
+    expect(snap.ownKeyFingerprint, 'A1B2C3D4E5F6');
+    expect(snap.peerPins.single.safetyNumber, '1234-5678-9012');
   });
 }

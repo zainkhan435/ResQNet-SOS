@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../native_bridge.dart';
 
 class ChatHubScreen extends StatefulWidget {
@@ -103,9 +105,105 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
 
   String _activeGroupId() => 'grp-${_groupCtrl.text.trim().toLowerCase().replaceAll(' ', '-')}';
 
+  NativePeerPin? _findMatchingPin(NativeSnapshot snap) {
+    final target = _peerCtrl.text.trim().toLowerCase();
+    if (target.isEmpty || snap.peerPins.isEmpty) return null;
+    for (final p in snap.peerPins) {
+      if (p.deviceId.toLowerCase() == target || p.deviceId.toLowerCase().contains(target)) {
+        return p;
+      }
+    }
+    return snap.peerPins.length == 1 && target == 'nearby-peer' ? snap.peerPins.first : null;
+  }
+
+  void _showSafetyNumberDialog(BuildContext context, NativeSnapshot snap, NativePeerPin? pin) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: Icon(
+          pin != null ? Icons.verified_user : Icons.key,
+          color: pin != null ? const Color(0xFF059669) : const Color(0xFF4F46E5),
+        ),
+        title: Text(pin != null ? 'Verify Peer Safety Number' : 'Your Offline Identity Key'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Own EC P-256 Tag: ${snap.ownKeyFingerprint}',
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            if (pin != null) ...[
+              Text('Peer: ${pin.deviceId} (Key ${pin.keyTag})'),
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFECFDF5),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFF6EE7B7)),
+                ),
+                child: Text(
+                  pin.safetyNumber,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.5,
+                    color: Color(0xFF065F46),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Confirm both devices show this exact 12-digit number in person to rule out first-contact MITM.',
+                style: TextStyle(fontSize: 12),
+              ),
+            ] else
+              const Text(
+                'Public keys exchange and pin automatically (TOFU) on first Wi-Fi Direct HELLO handshake.',
+                style: TextStyle(fontSize: 12),
+              ),
+          ],
+        ),
+        actions: [
+          if (pin != null) ...[
+            TextButton(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: pin.safetyNumber));
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('12-digit Safety Number copied.')),
+                );
+              },
+              child: const Text('Copy'),
+            ),
+            TextButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await widget.bridge.clearPeerPin(pin.deviceId);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Cleared TOFU pin for ${pin.deviceId}. Will re-pin on next HELLO.')),
+                  );
+                }
+              },
+              child: const Text('Reset Pin', style: TextStyle(color: Color(0xFFDC2626))),
+            ),
+          ],
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Done')),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final snap = widget.snapshot;
+    final matchedPin = _findMatchingPin(snap);
     final activeGroupId = _activeGroupId();
     final peerFilter = _peerCtrl.text.trim().toLowerCase();
     final persistedMessages = snap.chatMessages.where((m) {
@@ -232,6 +330,45 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
                       labelText: _isGroupMode ? 'Group Name' : 'Recipient Device ID / Name',
                     ),
                   ),
+                  if (!_isGroupMode) ...[
+                    const SizedBox(height: 8),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => _showSafetyNumberDialog(context, snap, matchedPin),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: matchedPin != null
+                              ? const Color(0xFFECFDF5)
+                              : Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              matchedPin != null ? Icons.verified_user : Icons.key_outlined,
+                              size: 16,
+                              color: matchedPin != null ? const Color(0xFF059669) : const Color(0xFF4F46E5),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                matchedPin != null
+                                    ? 'TOFU Verified • Safety # ${matchedPin.safetyNumber}'
+                                    : 'Identity Tag: ${snap.ownKeyFingerprint} • Tap to inspect E2E keys',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: matchedPin != null ? const Color(0xFF065F46) : null,
+                                ),
+                              ),
+                            ),
+                            const Icon(Icons.chevron_right, size: 16),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -280,7 +417,28 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
                             color: m.isMine ? const Color(0xFF4F46E5) : const Color(0xFF15803D),
                           ),
                         ),
-                        title: Text(displayText),
+                        title: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (m.contentType == 'IMAGE' &&
+                                m.mediaLocalPath != null &&
+                                File(m.mediaLocalPath!).existsSync())
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Image.file(
+                                    File(m.mediaLocalPath!),
+                                    height: 140,
+                                    width: double.infinity,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                                  ),
+                                ),
+                              ),
+                            Text(displayText),
+                          ],
+                        ),
                         subtitle: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
