@@ -22,9 +22,11 @@ import java.util.List;
  */
 public class ApiKeyAuthFilter extends OncePerRequestFilter {
     private final SecurityProperties props;
+    private final SecretsManagerCredentialResolver secretsResolver;
 
-    public ApiKeyAuthFilter(SecurityProperties props) {
+    public ApiKeyAuthFilter(SecurityProperties props, SecretsManagerCredentialResolver secretsResolver) {
         this.props = props;
+        this.secretsResolver = secretsResolver;
     }
 
     @Override
@@ -39,7 +41,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             return;
         }
 
-        String configuredKey = props.apiKey() == null ? "" : props.apiKey().trim();
+        String configuredKey = secretsResolver.resolve("RESQNET_API_KEY", props.apiKey());
         String suppliedKey = request.getHeader("x-api-key");
 
         if (suppliedKey != null && !configuredKey.isEmpty() && constantTimeEquals(configuredKey, suppliedKey.trim())) {
@@ -56,7 +58,8 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         String bearer = request.getHeader("Authorization");
         boolean hasBearer = bearer != null && bearer.startsWith("Bearer ") && bearer.length() > 10;
 
-        if (!props.requireApiKey() || configuredKey.isEmpty() || hasBearer) {
+        // Fail-closed when requireApiKey=true (even if configuredKey is missing, reject non-JWT callers)
+        if (!props.requireApiKey() || hasBearer) {
             if (!hasBearer && SecurityContextHolder.getContext().getAuthentication() == null) {
                 var devAuth = new UsernamePasswordAuthenticationToken(
                     "resqnet-open-mode",

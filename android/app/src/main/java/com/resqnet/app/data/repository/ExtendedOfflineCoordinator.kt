@@ -156,7 +156,8 @@ class ExtendedOfflineCoordinator(
             mediaKind = if (contentType == "VOICE") "VOICE_NOTE" else if (contentType == "IMAGE") "PHOTO" else null,
             durationSec = voiceDurationSec,
             loc = location,
-            relayPath = listOf(senderName)
+            relayPath = listOf(senderName),
+            nonce = OfflineSecurityManager.randomNonceB64()
         )
 
         val sent = bridge?.broadcast(wireMsg) ?: 0
@@ -273,7 +274,8 @@ class ExtendedOfflineCoordinator(
             mediaKind = if (contentType == "VOICE") "VOICE_NOTE" else if (contentType == "IMAGE") "PHOTO" else null,
             durationSec = voiceDurationSec,
             loc = location,
-            relayPath = listOf(senderName)
+            relayPath = listOf(senderName),
+            nonce = OfflineSecurityManager.randomNonceB64()
         )
         val sent = bridge?.broadcast(wire) ?: 0
         mediaFrames.forEach { bridge?.broadcast(it) }
@@ -405,6 +407,11 @@ class ExtendedOfflineCoordinator(
         val type = MessageType.fromWire(message.type) ?: return false
         when (type) {
             MessageType.CHAT_DIRECT -> {
+                if (!message.nonce.isNullOrBlank() &&
+                    !OfflineSecurityManager.validateNotReplay(message.nonce, message.ts)
+                ) {
+                    return true
+                }
                 if (message.recipientId != null && message.recipientId != ownDeviceId) {
                     if (autoForward) {
                         ProtocolCodec.decrementForForward(message, ownName)?.let { fwd ->

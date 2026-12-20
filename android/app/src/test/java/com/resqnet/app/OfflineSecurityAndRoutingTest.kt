@@ -116,4 +116,35 @@ class OfflineSecurityAndRoutingTest {
         assertTrue(policy.shouldForwardFrame(criticalSos, ownDeviceId = "b", nowMs = now + 1_000L))
         assertNotNull(OfflineSecurityManager.encodePublicKey(OfflineSecurityManager.getOrCreateLocalIdentity().public))
     }
+
+    @Test
+    fun `TOFU pinning rejects spoofed key replacement and safety number is symmetric`() {
+        val peerId = "tofu-peer-test-1"
+        OfflineSecurityManager.clearPeerSession(peerId, removePin = true)
+        val legitimate = OfflineSecurityManager.generateEcdhP256KeyPair()
+        val attacker = OfflineSecurityManager.generateEcdhP256KeyPair()
+        val legPub = OfflineSecurityManager.encodePublicKey(legitimate.public)
+        val atkPub = OfflineSecurityManager.encodePublicKey(attacker.public)
+        val legPayload = "$peerId|1760000000000|n1|$legPub"
+        val atkPayload = "$peerId|1760000001000|n2|$atkPub"
+
+        assertTrue(
+            OfflineSecurityManager.registerAuthenticatedPeer(
+                peerId, legPub, OfflineSecurityManager.ALG_ECDH_P256, legPayload,
+                OfflineSecurityManager.signEcdsa(legPayload, legitimate.private)
+            )
+        )
+        // Attacker presenting a different valid self-signed key for the same deviceId must be REJECTED
+        assertFalse(
+            OfflineSecurityManager.registerAuthenticatedPeer(
+                peerId, atkPub, OfflineSecurityManager.ALG_ECDH_P256, atkPayload,
+                OfflineSecurityManager.signEcdsa(atkPayload, attacker.private)
+            )
+        )
+        val fpAB = OfflineSecurityManager.computeSafetyNumber(legPub, atkPub)
+        val fpBA = OfflineSecurityManager.computeSafetyNumber(atkPub, legPub)
+        assertEquals(fpAB, fpBA)
+        assertEquals(14, fpAB.length) // xxxx-xxxx-xxxx
+        OfflineSecurityManager.clearPeerSession(peerId, removePin = true)
+    }
 }

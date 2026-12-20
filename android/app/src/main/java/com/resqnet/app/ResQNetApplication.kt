@@ -63,6 +63,7 @@ class ResQNetApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.resqnet.app.security.OfflineSecurityManager.initializePersistentIdentity(applicationContext)
         container = AppContainer(this)
     }
 }

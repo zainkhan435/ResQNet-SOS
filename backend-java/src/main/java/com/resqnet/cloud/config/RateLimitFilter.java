@@ -51,6 +51,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
             return existing;
         });
 
+        if (counters.size() > 1000) {
+            counters.entrySet().removeIf(e -> e.getValue().minuteBucket() < bucket - 2);
+        }
+
         if (current.count().get() > limit) {
             response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);

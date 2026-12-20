@@ -15,6 +15,10 @@ captures/
 .cxx/
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.hprof
+*.mbtiles
 signing.properties
 
 # Cloud / AWS / SAM

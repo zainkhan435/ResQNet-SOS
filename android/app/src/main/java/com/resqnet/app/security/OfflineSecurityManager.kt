@@ -1,5 +1,7 @@
 package com.resqnet.app.security
 
+import android.content.Context
+import android.content.SharedPreferences
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.KeyFactory
@@ -12,6 +14,7 @@ import java.security.SecureRandom
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.NamedParameterSpec
+import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 import java.util.Collections
@@ -44,9 +47,46 @@ object OfflineSecurityManager {
 
     @Volatile
     private var localIdentityKeyPair: KeyPair? = null
+    @Volatile
+    private var securityPrefs: SharedPreferences? = null
     private val peerSessionKeys = ConcurrentHashMap<String, ByteArray>()
     private val peerPublicKeys = ConcurrentHashMap<String, String>()
     private val replayCache = ReplayProtectionCache()
+
+    /**
+     * Loads or persists this device's EC P-256 identity keypair and TOFU pinned peer
+     * public keys in app-private storage (allowBackup="false"). Never stores cloud secrets.
+     */
+    fun initializePersistentIdentity(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences("resqnet_security_store", Context.MODE_PRIVATE)
+        securityPrefs = prefs
+        val pubB64 = prefs.getString("own_ec_pub", null)
+        val privB64 = prefs.getString("own_ec_priv", null)
+        if (!pubB64.isNullOrBlank() && !privB64.isNullOrBlank()) {
+            val loaded = runCatching {
+                val kf = KeyFactory.getInstance("EC")
+                val pub = kf.generatePublic(X509EncodedKeySpec(b64Dec.decode(pubB64)))
+                val priv = kf.generatePrivate(PKCS8EncodedKeySpec(b64Dec.decode(privB64)))
+                KeyPair(pub, priv)
+            }.getOrNull()
+            if (loaded != null) {
+                localIdentityKeyPair = loaded
+            }
+        }
+        if (localIdentityKeyPair == null) {
+            val created = generateEcdhP256KeyPair()
+            localIdentityKeyPair = created
+            prefs.edit()
+                .putString("own_ec_pub", b64Enc.encodeToString(created.public.encoded))
+                .putString("own_ec_priv", b64Enc.encodeToString(created.private.encoded))
+                .apply()
+        }
+        prefs.all.forEach { (k, v) ->
+            if (k.startsWith("pin:") && v is String && v.isNotBlank()) {
+                peerPublicKeys[k.removePrefix("pin:")] = v
+            }
+        }
+    }
 
     fun sha256Hex(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -163,20 +203,42 @@ object OfflineSecurityManager {
         if (!alg.equals(ALG_ECDH_P256, ignoreCase = true)) return false
         val peerPub = decodePublicKey(peerPubKeyB64, alg) ?: return false
         if (!verifyEcdsa(handshakePayload, signatureB64, peerPub)) return false
+
+        // Trust-On-First-Use (TOFU) pinning: reject unexpected key changes for an already-known peer
+        val existingPin = peerPublicKeys[peerDeviceId]
+        if (existingPin != null && existingPin != peerPubKeyB64) {
+            return false
+        }
+
         val own = getOrCreateLocalIdentity()
         val shared = deriveEcdhSharedSecret(own.private, peerPub, alg)
         val sessionKey = hkdfSha256(shared, info = "resqnet-dm-v2".toByteArray(StandardCharsets.UTF_8))
         peerSessionKeys[peerDeviceId] = sessionKey
         peerPublicKeys[peerDeviceId] = peerPubKeyB64
+        securityPrefs?.edit()?.putString("pin:$peerDeviceId", peerPubKeyB64)?.apply()
         return true
+    }
+
+    /**
+     * Symmetric 12-digit verification fingerprint derived from both devices' public keys
+     * so users/responders can confirm identity out-of-band against active first-contact MITM.
+     */
+    fun computeSafetyNumber(pubKeyAB64: String, pubKeyBB64: String): String {
+        val sorted = listOf(pubKeyAB64.trim(), pubKeyBB64.trim()).sorted().joinToString("|")
+        val digest = MessageDigest.getInstance("SHA-256").digest(sorted.toByteArray(StandardCharsets.UTF_8))
+        val digits = (0 until 12).joinToString("") { i -> ((digest[i].toInt() and 0xFF) % 10).toString() }
+        return "${digits.substring(0, 4)}-${digits.substring(4, 8)}-${digits.substring(8, 12)}"
     }
 
     fun getPeerSessionKey(peerDeviceId: String): ByteArray? = peerSessionKeys[peerDeviceId]
     fun getPeerPublicKeyB64(peerDeviceId: String): String? = peerPublicKeys[peerDeviceId]
 
-    fun clearPeerSession(peerDeviceId: String) {
+    fun clearPeerSession(peerDeviceId: String, removePin: Boolean = false) {
         peerSessionKeys.remove(peerDeviceId)
-        peerPublicKeys.remove(peerDeviceId)
+        if (removePin) {
+            peerPublicKeys.remove(peerDeviceId)
+            securityPrefs?.edit()?.remove("pin:$peerDeviceId")?.apply()
+        }
     }
 
     fun validateNotReplay(nonce: String?, timestampMs: Long, nowMs: Long = System.currentTimeMillis()): Boolean =

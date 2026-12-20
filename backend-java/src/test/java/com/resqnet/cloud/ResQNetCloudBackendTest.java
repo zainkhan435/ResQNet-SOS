@@ -213,4 +213,26 @@ class ResQNetCloudBackendTest {
             .andExpect(jsonPath("$.ok").value(true))
             .andExpect(jsonPath("$.provider").value("OFFLINE_FALLBACK"));
     }
+
+    @Test
+    void apiKeyFilterFailsClosedWhenRequiredAndKeyMissingOrWrong() throws Exception {
+        var om = new com.fasterxml.jackson.databind.ObjectMapper();
+        var resolver = new com.resqnet.cloud.config.SecretsManagerCredentialResolver(om);
+        var strictMissingProps = new com.resqnet.cloud.config.SecurityProperties("", true, "*");
+        var filterMissing = new com.resqnet.cloud.config.ApiKeyAuthFilter(strictMissingProps, resolver);
+        var req1 = new org.springframework.mock.web.MockHttpServletRequest("POST", "/v1/sos");
+        var resp1 = new org.springframework.mock.web.MockHttpServletResponse();
+        var chain1 = new org.springframework.mock.web.MockFilterChain();
+        filterMissing.doFilter(req1, resp1, chain1);
+        org.junit.jupiter.api.Assertions.assertEquals(403, resp1.getStatus());
+
+        var strictProps = new com.resqnet.cloud.config.SecurityProperties("test-secret-123", true, "*");
+        var filterValid = new com.resqnet.cloud.config.ApiKeyAuthFilter(strictProps, resolver);
+        var req2 = new org.springframework.mock.web.MockHttpServletRequest("POST", "/v1/sos");
+        req2.addHeader("x-api-key", "test-secret-123");
+        var resp2 = new org.springframework.mock.web.MockHttpServletResponse();
+        var chain2 = new org.springframework.mock.web.MockFilterChain();
+        filterValid.doFilter(req2, resp2, chain2);
+        org.junit.jupiter.api.Assertions.assertEquals(200, resp2.getStatus());
+    }
 }

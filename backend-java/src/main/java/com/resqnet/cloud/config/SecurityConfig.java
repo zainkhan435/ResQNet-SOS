@@ -23,6 +23,7 @@ public class SecurityConfig {
     public SecurityFilterChain filterChain(
         HttpSecurity http,
         SecurityProperties securityProperties,
+        SecretsManagerCredentialResolver secretsResolver,
         ObjectProvider<JwtDecoder> jwtDecoderProvider
     ) throws Exception {
         http
@@ -35,7 +36,7 @@ public class SecurityConfig {
                 .anyRequest().authenticated()
             )
             .addFilterBefore(new RateLimitFilter(), UsernamePasswordAuthenticationFilter.class)
-            .addFilterBefore(new ApiKeyAuthFilter(securityProperties), UsernamePasswordAuthenticationFilter.class);
+            .addFilterBefore(new ApiKeyAuthFilter(securityProperties, secretsResolver), UsernamePasswordAuthenticationFilter.class);
 
         if (jwtDecoderProvider.getIfAvailable() != null) {
             http.oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> {}));
