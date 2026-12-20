@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:resqnet_flutter_ui/l10n.dart';
 import 'package:resqnet_flutter_ui/main.dart';
 import 'package:resqnet_flutter_ui/native_bridge.dart';
-import 'package:resqnet_flutter_ui/screens/onboarding_screen.dart';
 import 'package:resqnet_flutter_ui/screens/profile_screen.dart';
 import 'package:resqnet_flutter_ui/widgets/interactions.dart';
 import 'package:resqnet_flutter_ui/widgets/navigation_chrome.dart';
@@ -19,7 +18,11 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(const ResQNetFlutterApp());
+    await tester.pumpWidget(
+      const ResQNetFlutterApp(
+        initialSnapshot: NativeSnapshot(onboardingCompleted: true, isGuestMode: true),
+      ),
+    );
     await tester.pumpAndSettle();
 
     // Floating pill nav bar & Home screen: Mode A, Mode B, Mode C, Community Network
@@ -192,7 +195,8 @@ void main() {
     expect(holdConfirmed, isTrue);
   });
 
-  testWidgets('OnboardingFlowScreen walks Welcome -> Permissions -> Offline Identity', (WidgetTester tester) async {
+  testWidgets('First-time launch opens Midnight Navy Welcome -> Login / Create Account / Guest Mode',
+      (WidgetTester tester) async {
     tester.view.physicalSize = const Size(412, 915);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -206,39 +210,63 @@ void main() {
     });
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
 
-    final bridge = NativeBridgeClient();
-    addTearDown(bridge.dispose);
-    var completed = false;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: OnboardingFlowScreen(
-          snapshot: const NativeSnapshot(onboardingCompleted: false, deviceId: 'dev-test'),
-          bridge: bridge,
-          onCompleted: () => completed = true,
-        ),
-      ),
-    );
+    // Default first-time app opens directly into Welcome Screen (never Home)
+    await tester.pumpWidget(const ResQNetFlutterApp());
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('Emergency help'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Get Started'), 200, scrollable: find.byType(Scrollable).last);
-    await tester.tap(find.text('Get Started'));
+    expect(find.textContaining('Stay connected.'), findsOneWidget);
+    expect(find.text('Log In'), findsOneWidget);
+    expect(find.text('Create Account'), findsOneWidget);
+    expect(find.text('Continue as Guest'), findsOneWidget);
+
+    // Navigate to Login and test offline honesty + validation + Forgot Password
+    await tester.tap(find.text('Log In'));
+    await tester.pumpAndSettle();
+    expect(find.text('Welcome back'), findsOneWidget);
+    expect(find.text('Remember session'), findsOneWidget);
+    expect(find.text('Forgot password?'), findsOneWidget);
+
+    // Show/hide password toggle
+    expect(find.byTooltip('Show password'), findsOneWidget);
+    await tester.tap(find.byTooltip('Show password'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Hide password'), findsOneWidget);
+
+    // Invalid email triggers accessible error
+    await tester.enterText(find.byType(TextField).first, 'bad-email');
+    await tester.ensureVisible(find.text('Log In'));
+    await tester.tap(find.text('Log In'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a valid email address.'), findsOneWidget);
+
+    // Offline login reports honest offline error instead of pretending success
+    await tester.enterText(find.byType(TextField).first, 'user@resqnet.org');
+    await tester.enterText(find.byType(TextField).at(1), 'secret1234');
+    await tester.ensureVisible(find.text('Log In'));
+    await tester.tap(find.text('Log In'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('No internet connection'), findsOneWidget);
+
+    // Forgot password view opens cleanly
+    await tester.tap(find.text('Forgot password?'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reset password'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Skip to Sign In'));
+    // Create Account view validates fields & links back to Login
+    await tester.ensureVisible(find.text('Create Account'));
+    await tester.tap(find.text('Create Account'));
     await tester.pumpAndSettle();
-    expect(find.text('Your Identity'), findsOneWidget);
+    expect(find.text('Create your account'), findsOneWidget);
+    expect(find.text('Confirm password'), findsOneWidget);
 
-    await tester.scrollUntilVisible(
-      find.text('Continue with Offline Emergency Identity'),
-      250,
-      scrollable: find.byType(Scrollable).last,
-    );
-    await tester.ensureVisible(find.text('Continue with Offline Emergency Identity'));
-    await tester.tap(find.text('Continue with Offline Emergency Identity'));
+    // Continue as Guest enters main app immediately without internet
+    await tester.ensureVisible(find.text('Continue as Guest without registering'));
+    await tester.tap(find.text('Continue as Guest without registering'));
     await tester.pumpAndSettle();
     expect(calledMethods, contains('completeOnboarding'));
-    expect(completed, isTrue);
+    expect(find.textContaining('SEND EMERGENCY SOS'), findsOneWidget);
   });
 
   test('Multilingual catalog includes 6 supported languages', () {

@@ -140,6 +140,8 @@ class FlutterNativeBridge(
                     put("role", settings.role.name)
                     put("onboardingCompleted", settings.onboardingCompleted)
                     put("isSignedIn", settings.isSignedIn)
+                    put("isGuestMode", settings.isGuestMode)
+                    put("rememberSession", settings.rememberSession)
                     put("authMode", settings.authMode)
                     put("cognitoEmail", settings.cognitoEmail)
                     put("cognitoConfigured", settings.cloudApiUrl.isNotBlank() || settings.cognitoClientId.isNotBlank())
@@ -642,7 +644,8 @@ class FlutterNativeBridge(
 
             "completeOnboarding" -> {
                 val name = call.argument<String>("displayName")
-                vm.completeOnboarding(name)
+                val asGuest = call.argument<Boolean>("asGuest") ?: true
+                vm.completeOnboarding(name, asGuest = asGuest)
                 result.success(true)
             }
 
@@ -668,22 +671,43 @@ class FlutterNativeBridge(
             "signUpCognito" -> {
                 val email = call.argument<String>("email").orEmpty()
                 val pass = call.argument<String>("password").orEmpty()
-                vm.signUpCognito(email, pass)
-                result.success(true)
+                val fullName = call.argument<String>("fullName")
+                vm.signUpCognito(email, pass, fullName) { ok, msg ->
+                    result.success(mapOf("ok" to ok, "message" to msg, "error" to if (ok) null else msg))
+                }
             }
 
             "confirmCognito" -> {
                 val email = call.argument<String>("email").orEmpty()
                 val code = call.argument<String>("code").orEmpty()
-                vm.confirmCognito(email, code)
-                result.success(true)
+                vm.confirmCognito(email, code) { ok, msg ->
+                    result.success(mapOf("ok" to ok, "message" to msg, "error" to if (ok) null else msg))
+                }
             }
 
             "signInCognito" -> {
                 val email = call.argument<String>("email").orEmpty()
                 val pass = call.argument<String>("password").orEmpty()
-                vm.signInCognito(email, pass)
-                result.success(true)
+                val remember = call.argument<Boolean>("rememberSession") ?: true
+                vm.signInCognito(email, pass, remember) { ok, msg ->
+                    result.success(mapOf("ok" to ok, "message" to msg, "error" to if (ok) null else msg))
+                }
+            }
+
+            "forgotPasswordCognito" -> {
+                val email = call.argument<String>("email").orEmpty()
+                vm.forgotPasswordCognito(email) { ok, msg ->
+                    result.success(mapOf("ok" to ok, "message" to msg, "error" to if (ok) null else msg))
+                }
+            }
+
+            "confirmForgotPasswordCognito" -> {
+                val email = call.argument<String>("email").orEmpty()
+                val code = call.argument<String>("code").orEmpty()
+                val newPassword = call.argument<String>("newPassword").orEmpty()
+                vm.confirmForgotPasswordCognito(email, code, newPassword) { ok, msg ->
+                    result.success(mapOf("ok" to ok, "message" to msg, "error" to if (ok) null else msg))
+                }
             }
 
             "signOutCognito" -> {

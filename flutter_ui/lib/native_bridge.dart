@@ -488,6 +488,8 @@ class NativeSnapshot {
   final String role;
   final bool onboardingCompleted;
   final bool isSignedIn;
+  final bool isGuestMode;
+  final bool rememberSession;
   final String authMode;
   final String cognitoEmail;
   final bool cognitoConfigured;
@@ -553,8 +555,10 @@ class NativeSnapshot {
     this.deviceId = 'dev-local',
     this.displayName = 'ResQNet User',
     this.role = 'CITIZEN',
-    this.onboardingCompleted = true,
+    this.onboardingCompleted = false,
     this.isSignedIn = false,
+    this.isGuestMode = false,
+    this.rememberSession = true,
     this.authMode = 'OFFLINE_FALLBACK',
     this.cognitoEmail = '',
     this.cognitoConfigured = false,
@@ -637,6 +641,8 @@ class NativeSnapshot {
       role: j['role']?.toString() ?? 'CITIZEN',
       onboardingCompleted: j['onboardingCompleted'] != false,
       isSignedIn: j['isSignedIn'] == true,
+      isGuestMode: j['isGuestMode'] == true,
+      rememberSession: j['rememberSession'] != false,
       authMode: j['authMode']?.toString() ?? 'OFFLINE_FALLBACK',
       cognitoEmail: j['cognitoEmail']?.toString() ?? '',
       cognitoConfigured: j['cognitoConfigured'] == true,
@@ -952,9 +958,12 @@ class NativeBridgeClient {
     }
   }
 
-  Future<void> completeOnboarding({String? displayName}) async {
+  Future<void> completeOnboarding({String? displayName, bool asGuest = true}) async {
     try {
-      await _method.invokeMethod('completeOnboarding', {'displayName': displayName});
+      await _method.invokeMethod('completeOnboarding', {
+        'displayName': displayName,
+        'asGuest': asGuest,
+      });
     } catch (_) {}
   }
 
@@ -986,22 +995,86 @@ class NativeBridgeClient {
     } catch (_) {}
   }
 
-  Future<void> signUpCognito(String email, String password) async {
+  Future<Map<String, dynamic>> signUpCognito(
+    String email,
+    String password, {
+    String? fullName,
+  }) async {
     try {
-      await _method.invokeMethod('signUpCognito', {'email': email, 'password': password});
-    } catch (_) {}
+      final res = await _method.invokeMethod<Map>('signUpCognito', {
+        'email': email,
+        'password': password,
+        'fullName': fullName,
+      });
+      return Map<String, dynamic>.from(
+        res ?? {'ok': false, 'error': 'Cloud authentication bridge unavailable.'},
+      );
+    } catch (e) {
+      return {'ok': false, 'error': 'Cloud registration unavailable offline: $e'};
+    }
   }
 
-  Future<void> confirmCognito(String email, String code) async {
+  Future<Map<String, dynamic>> confirmCognito(String email, String code) async {
     try {
-      await _method.invokeMethod('confirmCognito', {'email': email, 'code': code});
-    } catch (_) {}
+      final res = await _method.invokeMethod<Map>('confirmCognito', {
+        'email': email,
+        'code': code,
+      });
+      return Map<String, dynamic>.from(
+        res ?? {'ok': false, 'error': 'Verification bridge unavailable.'},
+      );
+    } catch (e) {
+      return {'ok': false, 'error': 'Verification failed: $e'};
+    }
   }
 
-  Future<void> signInCognito(String email, String password) async {
+  Future<Map<String, dynamic>> signInCognito(
+    String email,
+    String password, {
+    bool rememberSession = true,
+  }) async {
     try {
-      await _method.invokeMethod('signInCognito', {'email': email, 'password': password});
-    } catch (_) {}
+      final res = await _method.invokeMethod<Map>('signInCognito', {
+        'email': email,
+        'password': password,
+        'rememberSession': rememberSession,
+      });
+      return Map<String, dynamic>.from(
+        res ?? {'ok': false, 'error': 'Cloud sign-in requires an active internet connection.'},
+      );
+    } catch (e) {
+      return {'ok': false, 'error': 'Sign in failed offline: $e'};
+    }
+  }
+
+  Future<Map<String, dynamic>> forgotPasswordCognito(String email) async {
+    try {
+      final res = await _method.invokeMethod<Map>('forgotPasswordCognito', {'email': email});
+      return Map<String, dynamic>.from(
+        res ?? {'ok': false, 'error': 'Password reset requires internet connection.'},
+      );
+    } catch (e) {
+      return {'ok': false, 'error': 'Reset request unavailable offline: $e'};
+    }
+  }
+
+  Future<Map<String, dynamic>> confirmForgotPasswordCognito(
+    String email,
+    String code,
+    String newPassword,
+  ) async {
+    try {
+      final res = await _method.invokeMethod<Map>('confirmForgotPasswordCognito', {
+        'email': email,
+        'code': code,
+        'newPassword': newPassword,
+      });
+      return Map<String, dynamic>.from(
+        res ?? {'ok': false, 'error': 'Password reset unavailable offline.'},
+      );
+    } catch (e) {
+      return {'ok': false, 'error': 'Password update failed: $e'};
+    }
   }
 
   Future<void> signOutCognito() async {

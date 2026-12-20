@@ -50,6 +50,20 @@ private data class CognitoConfirmRequest(
 )
 
 @Serializable
+private data class CognitoForgotPasswordRequest(
+    @SerialName("ClientId") val clientId: String,
+    @SerialName("Username") val username: String
+)
+
+@Serializable
+private data class CognitoConfirmForgotPasswordRequest(
+    @SerialName("ClientId") val clientId: String,
+    @SerialName("Username") val username: String,
+    @SerialName("ConfirmationCode") val confirmationCode: String,
+    @SerialName("Password") val password: String
+)
+
+@Serializable
 private data class CognitoAuthResponse(
     @SerialName("AuthenticationResult") val authenticationResult: CognitoAuthTokens? = null,
     val message: String? = null
@@ -165,6 +179,52 @@ class CognitoAuthClient(
             val token = parsed.authenticationResult?.idToken.orEmpty()
             if (token.isBlank()) throw IllegalStateException("No Cognito IdToken returned")
             token
+        }
+    }
+
+    suspend fun forgotPassword(
+        region: String,
+        clientId: String,
+        email: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = json.encodeToString(
+                CognitoForgotPasswordRequest(
+                    clientId = clientId,
+                    username = email.trim()
+                )
+            )
+            executeCognitoTarget(
+                region = region,
+                target = "AWSCognitoIdentityProviderService.ForgotPassword",
+                bodyJson = payload
+            )
+            "Password reset code sent to ${email.trim()}"
+        }
+    }
+
+    suspend fun confirmForgotPassword(
+        region: String,
+        clientId: String,
+        email: String,
+        code: String,
+        newPassword: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = json.encodeToString(
+                CognitoConfirmForgotPasswordRequest(
+                    clientId = clientId,
+                    username = email.trim(),
+                    confirmationCode = code.trim(),
+                    password = newPassword
+                )
+            )
+            executeCognitoTarget(
+                region = region,
+                target = "AWSCognitoIdentityProviderService.ConfirmForgotPassword",
+                bodyJson = payload
+            )
+            "Password updated — you can log in now"
         }
     }
 

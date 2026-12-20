@@ -20,7 +20,9 @@ void main() {
 }
 
 class ResQNetFlutterApp extends StatefulWidget {
-  const ResQNetFlutterApp({super.key});
+  final NativeSnapshot? initialSnapshot;
+
+  const ResQNetFlutterApp({super.key, this.initialSnapshot});
 
   @override
   State<ResQNetFlutterApp> createState() => _ResQNetFlutterAppState();
@@ -40,6 +42,9 @@ class _ResQNetFlutterAppState extends State<ResQNetFlutterApp> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialSnapshot != null) {
+      _bridge.state.value = widget.initialSnapshot!;
+    }
     _bridge.startListening();
   }
 
@@ -286,7 +291,77 @@ class _ResQNetFlutterAppState extends State<ResQNetFlutterApp> {
                 return OnboardingFlowScreen(
                   snapshot: snap,
                   bridge: _bridge,
-                  onCompleted: () => _selectTab(0, animate: false),
+                  onCompleted: () {
+                    final cur = _bridge.state.value;
+                    _bridge.state.value = NativeSnapshot(
+                      deviceId: cur.deviceId,
+                      displayName: cur.displayName,
+                      role: cur.role,
+                      onboardingCompleted: true,
+                      isSignedIn: cur.isSignedIn,
+                      isGuestMode: !cur.isSignedIn,
+                      rememberSession: cur.rememberSession,
+                      authMode: cur.isSignedIn ? 'COGNITO' : 'GUEST',
+                      cognitoEmail: cur.cognitoEmail,
+                      cognitoConfigured: cur.cognitoConfigured,
+                      profilePhotoPath: cur.profilePhotoPath,
+                      authStatusMessage: cur.authStatusMessage,
+                      lastSyncSummary: cur.lastSyncSummary,
+                      isSyncingNow: cur.isSyncingNow,
+                      lastPresenceRefreshMs: cur.lastPresenceRefreshMs,
+                      currentLat: cur.currentLat,
+                      currentLng: cur.currentLng,
+                      currentLocAcc: cur.currentLocAcc,
+                      currentLocAtMs: cur.currentLocAtMs,
+                      disasterModeEnabled: cur.disasterModeEnabled,
+                      darkThemeEnabled: cur.darkThemeEnabled,
+                      autoForwardEnabled: cur.autoForwardEnabled,
+                      autoCloudSyncEnabled: cur.autoCloudSyncEnabled,
+                      notificationsEnabled: cur.notificationsEnabled,
+                      preferredLanguage: cur.preferredLanguage,
+                      cloudApiUrl: cur.cloudApiUrl,
+                      springBootApiUrl: cur.springBootApiUrl,
+                      ownKeyFingerprint: cur.ownKeyFingerprint,
+                      isOnline: cur.isOnline,
+                      isWifiEnabled: cur.isWifiEnabled,
+                      isBluetoothEnabled: cur.isBluetoothEnabled,
+                      isLocationServiceEnabled: cur.isLocationServiceEnabled,
+                      hasP2pPermissions: cur.hasP2pPermissions,
+                      hasBlePermissions: cur.hasBlePermissions,
+                      hasLocationPermission: cur.hasLocationPermission,
+                      hasNotificationPermission: cur.hasNotificationPermission,
+                      hasCameraPermission: cur.hasCameraPermission,
+                      hasMicPermission: cur.hasMicPermission,
+                      isBatteryOptimizationIgnored: cur.isBatteryOptimizationIgnored,
+                      isBleScanning: cur.isBleScanning,
+                      isBleAdvertising: cur.isBleAdvertising,
+                      isDiscovering: cur.isDiscovering,
+                      discoveryStatus: cur.discoveryStatus,
+                      thisDeviceName: cur.thisDeviceName,
+                      lastTransportError: cur.lastTransportError,
+                      isGroupFormed: cur.isGroupFormed,
+                      tcpPeersCount: cur.tcpPeersCount,
+                      blePeersCount: cur.blePeersCount,
+                      bleEmergencyCount: cur.bleEmergencyCount,
+                      packetsSent: cur.packetsSent,
+                      packetsReceived: cur.packetsReceived,
+                      packetsForwarded: cur.packetsForwarded,
+                      reports: cur.reports,
+                      bleBeacons: cur.bleBeacons,
+                      blePeers: cur.blePeers,
+                      wifiPeers: cur.wifiPeers,
+                      tcpConnectedPeers: cur.tcpConnectedPeers,
+                      chatMessages: cur.chatMessages,
+                      groups: cur.groups,
+                      safeCheckIns: cur.safeCheckIns,
+                      mediaTransfers: cur.mediaTransfers,
+                      heartbeats: cur.heartbeats,
+                      emergencyCard: cur.emergencyCard,
+                      locationHistory: cur.locationHistory,
+                      peerPins: cur.peerPins,
+                    );
+                    _selectTab(0, animate: false);
+                  },
                 );
               }
 

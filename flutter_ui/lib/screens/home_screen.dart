@@ -91,7 +91,7 @@ class _HomeScreenState extends State<HomeScreen> {
           title: '${_greetingText()}, ${snapshot.displayName}',
           subtitle: snapshot.isSignedIn
               ? 'Verified Account (${snapshot.cognitoEmail})'
-              : 'Offline Emergency Identity • ${snapshot.role}',
+              : 'Guest Mode (Offline Ready) • ${snapshot.role}',
           expandedHeight: 108,
           leading: widget.onOpenDrawer == null
               ? null

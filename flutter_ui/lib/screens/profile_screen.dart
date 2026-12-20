@@ -6,6 +6,7 @@ import '../theme/resqnet_theme.dart';
 import '../widgets/interactions.dart';
 import '../widgets/motion.dart';
 import '../widgets/navigation_chrome.dart';
+import 'onboarding_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   final NativeSnapshot snapshot;
@@ -31,15 +32,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final _medCtrl = TextEditingController();
   final _contactCtrl = TextEditingController();
   final _springUrlCtrl = TextEditingController();
-  final _emailCtrl = TextEditingController();
-  final _passwordCtrl = TextEditingController();
-  final _codeCtrl = TextEditingController();
 
   bool _nameHydrated = false;
   bool _cardHydrated = false;
   bool _cardConsent = false;
   bool _springHydrated = false;
-  bool _showAuthForm = false;
   String _historyFilter = 'ALL'; // ALL, ACTIVE, RESOLVED
 
   @override
@@ -61,9 +58,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _medCtrl.dispose();
     _contactCtrl.dispose();
     _springUrlCtrl.dispose();
-    _emailCtrl.dispose();
-    _passwordCtrl.dispose();
-    _codeCtrl.dispose();
     super.dispose();
   }
 
@@ -72,9 +66,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (!_nameHydrated && s.displayName.isNotEmpty) {
       _nameCtrl.text = s.displayName;
       _nameHydrated = true;
-    }
-    if (s.cognitoEmail.isNotEmpty && _emailCtrl.text.isEmpty) {
-      _emailCtrl.text = s.cognitoEmail;
     }
     final card = s.emergencyCard;
     if (card != null && !_cardHydrated) {
@@ -197,7 +188,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               textColor: ResQNetColors.cobalt,
                             ),
                             StatusPill(
-                              label: snap.isSignedIn ? 'Cognito Verified' : 'Offline Fallback ID',
+                              label: snap.isSignedIn ? 'Cognito Verified' : 'Guest Mode (Offline)',
                               backgroundColor:
                                   snap.isSignedIn ? ResQNetColors.safeGreenSoft : ResQNetColors.directAmberSoft,
                               textColor:
@@ -262,79 +253,91 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
         const SizedBox(height: ResQNetSpacing.md),
 
-        // Cognito Account Card
+        // Account & Guest Upgrade Card (opens Midnight Navy Welcome/Auth flow preserving local data)
         PremiumSurfaceCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  const Icon(Icons.cloud_done_outlined, size: 20, color: ResQNetColors.cobalt),
+                  Icon(
+                    snap.isSignedIn ? Icons.verified_user_outlined : Icons.cloud_outlined,
+                    size: 20,
+                    color: snap.isSignedIn ? ResQNetColors.safeGreen : ResQNetColors.electricBlue,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text('AWS Cognito Account',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(color: textPrimary)),
-                  ),
-                  TextButton(
-                    onPressed: () => setState(() => _showAuthForm = !_showAuthForm),
-                    child: Text(_showAuthForm ? 'Hide' : (snap.isSignedIn ? 'Manage' : 'Sign In')),
+                    child: Text(
+                      snap.isSignedIn ? 'ResQNet Cloud Account' : 'Guest Access (Local First)',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(color: textPrimary),
+                    ),
                   ),
                 ],
               ),
+              const SizedBox(height: 6),
               Text(
                 snap.isSignedIn
-                    ? 'Signed in as ${snap.cognitoEmail} • Offline fallback remains automatic without internet.'
-                    : 'Using Offline Emergency Identity (${snap.deviceId}). Sign in with Cognito when online for cloud sync & responder claims.',
+                    ? 'Signed in as ${snap.cognitoEmail}. Offline SOS, discovery, and local Room data stay available anytime.'
+                    : 'Using Guest Mode (${snap.deviceId}). All offline SOS, nearby discovery, and encrypted chat features work without login. Sign in or upgrade when online to sync with AWS.',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(color: textSecondary),
               ),
               if (snap.authStatusMessage != null && snap.authStatusMessage!.isNotEmpty) ...[
                 const SizedBox(height: 6),
-                Text(snap.authStatusMessage!,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: ResQNetColors.cobalt)),
+                Text(
+                  snap.authStatusMessage!,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: ResQNetColors.electricBlue),
+                ),
               ],
-              if (_showAuthForm) ...[
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _emailCtrl,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(labelText: 'Email Address'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _passwordCtrl,
-                  obscureText: true,
-                  decoration: const InputDecoration(labelText: 'Password'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _codeCtrl,
-                  decoration: const InputDecoration(labelText: 'Verification Code (for Sign-Up confirmation)'),
-                ),
-                const SizedBox(height: 10),
+              const SizedBox(height: 12),
+              if (snap.isSignedIn)
+                OutlinedButton.icon(
+                  onPressed: widget.bridge.signOutCognito,
+                  icon: const Icon(Icons.logout_rounded, size: 17, color: ResQNetColors.emergencyRed),
+                  label: const Text('Sign Out to Guest Mode',
+                      style: TextStyle(color: ResQNetColors.emergencyRed)),
+                )
+              else
                 Wrap(
                   spacing: 8,
-                  runSpacing: 6,
+                  runSpacing: 8,
                   children: [
-                    FilledButton(
-                      onPressed: () => widget.bridge.signInCognito(_emailCtrl.text.trim(), _passwordCtrl.text),
-                      child: const Text('Sign In'),
-                    ),
-                    OutlinedButton(
-                      onPressed: () => widget.bridge.signUpCognito(_emailCtrl.text.trim(), _passwordCtrl.text),
-                      child: const Text('Create Account'),
-                    ),
-                    OutlinedButton(
-                      onPressed: () => widget.bridge.confirmCognito(_emailCtrl.text.trim(), _codeCtrl.text.trim()),
-                      child: const Text('Verify Code'),
-                    ),
-                    if (snap.isSignedIn)
-                      TextButton(
-                        onPressed: widget.bridge.signOutCognito,
-                        child: const Text('Sign Out', style: TextStyle(color: ResQNetColors.emergencyRed)),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: ResQNetColors.electricBlue),
+                      onPressed: () => pushExpandedScreen(
+                        context,
+                        builder: (ctx) => ValueListenableBuilder<NativeSnapshot>(
+                          valueListenable: widget.bridge.state,
+                          builder: (_, liveSnap, _) => OnboardingFlowScreen(
+                            snapshot: liveSnap,
+                            bridge: widget.bridge,
+                            initialMode: AuthEntryMode.login,
+                            onCompleted: () => Navigator.of(ctx).maybePop(),
+                            onClose: () => Navigator.of(ctx).maybePop(),
+                          ),
+                        ),
                       ),
+                      icon: const Icon(Icons.login_rounded, size: 17),
+                      label: const Text('Log In'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => pushExpandedScreen(
+                        context,
+                        builder: (ctx) => ValueListenableBuilder<NativeSnapshot>(
+                          valueListenable: widget.bridge.state,
+                          builder: (_, liveSnap, _) => OnboardingFlowScreen(
+                            snapshot: liveSnap,
+                            bridge: widget.bridge,
+                            initialMode: AuthEntryMode.createAccount,
+                            onCompleted: () => Navigator.of(ctx).maybePop(),
+                            onClose: () => Navigator.of(ctx).maybePop(),
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.person_add_alt_1_rounded, size: 17),
+                      label: const Text('Upgrade Guest to Account'),
+                    ),
                   ],
                 ),
-              ],
             ],
           ),
         ),

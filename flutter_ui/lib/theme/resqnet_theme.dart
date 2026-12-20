@@ -35,6 +35,14 @@ class ResQNetColors {
   static const Color safeGreen = Color(0xFF059669);
   static const Color safeGreenSoft = Color(0xFFECFDF5);
   static const Color safeGreenDarkSoft = Color(0xFF0D2E22);
+
+  // Official ResQNet Identity Palette (Welcome / Auth / Onboarding)
+  static const Color midnightNavy = Color(0xFF101827);
+  static const Color electricBlue = Color(0xFF3978F6);
+  static const Color warmWhite = Color(0xFFF5F5F0);
+  static const Color emergencyCoral = Color(0xFFF16B61);
+  static const Color emerald = Color(0xFF40C99A);
+  static const Color slate = Color(0xFF687386);
 }
 
 class ResQNetSpacing {

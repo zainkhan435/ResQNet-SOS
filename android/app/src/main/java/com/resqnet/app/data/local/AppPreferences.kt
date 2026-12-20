@@ -39,15 +39,24 @@ data class UserSettings(
     val lastKnownLat: Double? = null,
     val lastKnownLng: Double? = null,
     val lastKnownAccuracy: Float? = null,
-    val lastKnownLocAtMs: Long = 0L
+    val lastKnownLocAtMs: Long = 0L,
+    val rememberSession: Boolean = true,
+    val isGuestMode: Boolean = false
 ) {
     val isSignedIn: Boolean get() = cognitoIdToken.isNotBlank()
-    val authMode: String get() = if (isSignedIn) "COGNITO" else "OFFLINE_FALLBACK"
+    val authMode: String
+        get() = when {
+            isSignedIn -> "COGNITO"
+            isGuestMode -> "GUEST"
+            else -> "OFFLINE_FALLBACK"
+        }
 }
 
 class AppPreferences(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("resqnet_prefs", Context.MODE_PRIVATE)
+
+    private var ephemeralIdToken: String = ""
 
     private val _settings = MutableStateFlow(loadSettings())
     val settings: StateFlow<UserSettings> = _settings.asStateFlow()
@@ -80,7 +89,7 @@ class AppPreferences(context: Context) {
             cloudApiKey = prefs.getString(KEY_CLOUD_KEY, BuildConfig.DEFAULT_CLOUD_API_KEY)
                 ?: BuildConfig.DEFAULT_CLOUD_API_KEY,
             cognitoEmail = prefs.getString(KEY_COGNITO_EMAIL, "") ?: "",
-            cognitoIdToken = prefs.getString(KEY_COGNITO_TOKEN, "") ?: "",
+            cognitoIdToken = resolveValidToken(),
             cognitoUserPoolId = prefs.getString(KEY_COGNITO_POOL_ID, "") ?: "",
             cognitoClientId = prefs.getString(KEY_COGNITO_CLIENT_ID, "") ?: "",
             cognitoRegion = prefs.getString(KEY_COGNITO_REGION, "") ?: "",
@@ -93,13 +102,40 @@ class AppPreferences(context: Context) {
             lastKnownLat = if (prefs.contains(KEY_LAST_LAT)) prefs.getFloat(KEY_LAST_LAT, 0f).toDouble() else null,
             lastKnownLng = if (prefs.contains(KEY_LAST_LNG)) prefs.getFloat(KEY_LAST_LNG, 0f).toDouble() else null,
             lastKnownAccuracy = if (prefs.contains(KEY_LAST_ACC)) prefs.getFloat(KEY_LAST_ACC, 0f) else null,
-            lastKnownLocAtMs = prefs.getLong(KEY_LAST_LOC_MS, 0L)
+            lastKnownLocAtMs = prefs.getLong(KEY_LAST_LOC_MS, 0L),
+            rememberSession = prefs.getBoolean(KEY_REMEMBER_SESSION, true),
+            isGuestMode = prefs.getBoolean(KEY_GUEST_MODE, false)
         )
     }
 
-    fun completeOnboarding(displayName: String? = null) {
+    private fun resolveValidToken(): String {
+        val raw = if (ephemeralIdToken.isNotBlank()) ephemeralIdToken else (prefs.getString(KEY_COGNITO_TOKEN, "") ?: "")
+        if (raw.isBlank()) return ""
+        return if (isJwtExpired(raw)) {
+            ephemeralIdToken = ""
+            prefs.edit().remove(KEY_COGNITO_TOKEN).putBoolean(KEY_GUEST_MODE, true).apply()
+            ""
+        } else {
+            raw
+        }
+    }
+
+    private fun isJwtExpired(token: String): Boolean {
+        val parts = token.split('.')
+        if (parts.size != 3) return false
+        return runCatching {
+            val payloadBytes = java.util.Base64.getUrlDecoder().decode(parts[1])
+            val payloadJson = String(payloadBytes, Charsets.UTF_8)
+            val match = Regex(""""exp"\s*:\s*(\d+)""").find(payloadJson) ?: return@runCatching false
+            val expSec = match.groupValues[1].toLongOrNull() ?: return@runCatching false
+            expSec < (System.currentTimeMillis() / 1000L)
+        }.getOrDefault(false)
+    }
+
+    fun completeOnboarding(displayName: String? = null, asGuest: Boolean = true) {
         prefs.edit().apply {
             putBoolean(KEY_ONBOARDING, true)
+            if (asGuest) putBoolean(KEY_GUEST_MODE, true)
             if (!displayName.isNullOrBlank()) {
                 putString(KEY_DISPLAY_NAME, displayName.trim().take(64))
             }
@@ -177,17 +213,28 @@ class AppPreferences(context: Context) {
         _settings.value = loadSettings()
     }
 
-    fun saveCognitoSession(email: String, idToken: String) {
-        prefs.edit()
-            .putString(KEY_COGNITO_EMAIL, email.trim())
-            .putString(KEY_COGNITO_TOKEN, idToken.trim())
-            .apply()
+    fun saveCognitoSession(email: String, idToken: String, rememberSession: Boolean = true) {
+        val cleanToken = idToken.trim()
+        ephemeralIdToken = if (rememberSession) "" else cleanToken
+        prefs.edit().apply {
+            putString(KEY_COGNITO_EMAIL, email.trim())
+            putBoolean(KEY_REMEMBER_SESSION, rememberSession)
+            putBoolean(KEY_GUEST_MODE, false)
+            putBoolean(KEY_ONBOARDING, true)
+            if (rememberSession) {
+                putString(KEY_COGNITO_TOKEN, cleanToken)
+            } else {
+                remove(KEY_COGNITO_TOKEN)
+            }
+        }.apply()
         _settings.value = loadSettings()
     }
 
     fun clearCognitoSession() {
+        ephemeralIdToken = ""
         prefs.edit()
             .remove(KEY_COGNITO_TOKEN)
+            .putBoolean(KEY_GUEST_MODE, true)
             .apply()
         _settings.value = loadSettings()
     }
@@ -241,5 +288,7 @@ class AppPreferences(context: Context) {
         const val KEY_LAST_LNG = "last_known_lng"
         const val KEY_LAST_ACC = "last_known_acc"
         const val KEY_LAST_LOC_MS = "last_known_loc_ms"
+        const val KEY_REMEMBER_SESSION = "remember_session"
+        const val KEY_GUEST_MODE = "guest_mode"
     }
 }

@@ -309,4 +309,30 @@ class ExtendedPlatformAndMigrationTest {
         assertEquals(7.5f, reloaded.lastKnownAccuracy!!, 0.01f)
         assertEquals(1_765_500_001_000L, reloaded.lastKnownLocAtMs)
     }
+
+    @Test
+    fun guestModePersistsRememberSessionAndExpiredJwtFallsBackWithoutDataLoss() {
+        prefs.completeOnboarding(displayName = "Guest Citizen", asGuest = true)
+        val guest = AppPreferences(context).settings.value
+        assertTrue(guest.onboardingCompleted)
+        assertTrue(guest.isGuestMode)
+        assertEquals("GUEST", guest.authMode)
+        assertEquals("Guest Citizen", guest.displayName)
+
+        // Ephemeral login (rememberSession = false) must not persist token across restarts
+        prefs.saveCognitoSession("zain@example.com", "eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDB9.sig", rememberSession = false)
+        assertTrue(prefs.settings.value.isSignedIn)
+        assertEquals("COGNITO", prefs.settings.value.authMode)
+        val restartedAfterEphemeral = AppPreferences(context).settings.value
+        assertTrue(!restartedAfterEphemeral.isSignedIn)
+        assertEquals("Guest Citizen", restartedAfterEphemeral.displayName)
+
+        // Expired JWT saved with rememberSession = true auto-clears to Guest Mode preserving profile
+        val expiredJwt = "eyJhbGciOiJub25lIn0.eyJleHAiOjE1MDAwMDAwMDB9.sig"
+        prefs.saveCognitoSession("zain@example.com", expiredJwt, rememberSession = true)
+        val afterExpiry = AppPreferences(context).settings.value
+        assertTrue(!afterExpiry.isSignedIn)
+        assertTrue(afterExpiry.isGuestMode)
+        assertEquals("Guest Citizen", afterExpiry.displayName)
+    }
 }

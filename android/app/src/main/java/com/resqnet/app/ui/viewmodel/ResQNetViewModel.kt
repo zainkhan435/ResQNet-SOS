@@ -151,8 +151,8 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshLocationNow(): GeoLocation? = captureCurrentLocation()
 
-    fun completeOnboarding(displayName: String?) {
-        prefs.completeOnboarding(displayName)
+    fun completeOnboarding(displayName: String?, asGuest: Boolean = true) {
+        prefs.completeOnboarding(displayName, asGuest = asGuest)
     }
 
     fun setProfilePhotoPath(path: String) {
@@ -275,39 +275,146 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
         return cfg.region to cfg.cognitoClientId
     }
 
-    fun signUpCognito(email: String, password: String) {
+    fun signUpCognito(
+        email: String,
+        password: String,
+        fullName: String? = null,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
         viewModelScope.launch {
-            val (region, clientId) = ensureCognitoConfig() ?: return@launch
-            val res = cognito.signUp(region, clientId, email, password, settings.value.displayName)
-            _authStatusMessage.value = res.fold(
-                onSuccess = { it },
-                onFailure = { "Sign up failed: ${it.message}" }
+            val cleanName = fullName?.trim().takeUnless { it.isNullOrBlank() } ?: settings.value.displayName
+            val (region, clientId) = ensureCognitoConfig() ?: run {
+                val msg = _authStatusMessage.value ?: "Cloud authentication unavailable offline"
+                onResult?.invoke(false, msg)
+                return@launch
+            }
+            val res = cognito.signUp(region, clientId, email, password, cleanName)
+            res.fold(
+                onSuccess = { msg ->
+                    if (!fullName.isNullOrBlank()) {
+                        prefs.updateProfileAndMesh(
+                            displayName = cleanName,
+                            autoForward = settings.value.autoForwardEnabled,
+                            ttl = settings.value.defaultTtl,
+                            autoCloudSync = settings.value.autoCloudSyncEnabled,
+                            bleEnabled = settings.value.bleDiscoveryEnabled,
+                            notificationsEnabled = settings.value.notificationsEnabled
+                        )
+                    }
+                    _authStatusMessage.value = msg
+                    onResult?.invoke(true, msg)
+                },
+                onFailure = { err ->
+                    val msg = "Sign up failed: ${err.message ?: "Network unavailable"}"
+                    _authStatusMessage.value = msg
+                    onResult?.invoke(false, msg)
+                }
             )
         }
     }
 
-    fun confirmCognito(email: String, code: String) {
+    fun confirmCognito(
+        email: String,
+        code: String,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
         viewModelScope.launch {
-            val (region, clientId) = ensureCognitoConfig() ?: return@launch
+            val (region, clientId) = ensureCognitoConfig() ?: run {
+                val msg = _authStatusMessage.value ?: "Cloud authentication unavailable offline"
+                onResult?.invoke(false, msg)
+                return@launch
+            }
             val res = cognito.confirmSignUp(region, clientId, email, code)
-            _authStatusMessage.value = res.fold(
-                onSuccess = { it },
-                onFailure = { "Confirmation failed: ${it.message}" }
+            res.fold(
+                onSuccess = { msg ->
+                    _authStatusMessage.value = msg
+                    onResult?.invoke(true, msg)
+                },
+                onFailure = { err ->
+                    val msg = "Confirmation failed: ${err.message ?: "Network unavailable"}"
+                    _authStatusMessage.value = msg
+                    onResult?.invoke(false, msg)
+                }
             )
         }
     }
 
-    fun signInCognito(email: String, password: String) {
+    fun signInCognito(
+        email: String,
+        password: String,
+        rememberSession: Boolean = true,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
         viewModelScope.launch {
-            val (region, clientId) = ensureCognitoConfig() ?: return@launch
+            val (region, clientId) = ensureCognitoConfig() ?: run {
+                val msg = _authStatusMessage.value ?: "Cloud authentication unavailable offline"
+                onResult?.invoke(false, msg)
+                return@launch
+            }
             val res = cognito.signIn(region, clientId, email, password)
             res.fold(
                 onSuccess = { idToken ->
-                    prefs.saveCognitoSession(email, idToken)
-                    _authStatusMessage.value = "Signed in as ${email.trim()}"
+                    prefs.saveCognitoSession(email, idToken, rememberSession = rememberSession)
+                    val msg = "Signed in as ${email.trim()}"
+                    _authStatusMessage.value = msg
+                    onResult?.invoke(true, msg)
                 },
                 onFailure = { err ->
-                    _authStatusMessage.value = "Sign in failed: ${err.message}"
+                    val msg = "Sign in failed: ${err.message ?: "Check credentials and internet connection"}"
+                    _authStatusMessage.value = msg
+                    onResult?.invoke(false, msg)
+                }
+            )
+        }
+    }
+
+    fun forgotPasswordCognito(
+        email: String,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val (region, clientId) = ensureCognitoConfig() ?: run {
+                val msg = _authStatusMessage.value ?: "Password reset requires internet connection"
+                onResult?.invoke(false, msg)
+                return@launch
+            }
+            val res = cognito.forgotPassword(region, clientId, email)
+            res.fold(
+                onSuccess = { msg ->
+                    _authStatusMessage.value = msg
+                    onResult?.invoke(true, msg)
+                },
+                onFailure = { err ->
+                    val msg = "Reset request failed: ${err.message ?: "Network unavailable"}"
+                    _authStatusMessage.value = msg
+                    onResult?.invoke(false, msg)
+                }
+            )
+        }
+    }
+
+    fun confirmForgotPasswordCognito(
+        email: String,
+        code: String,
+        newPassword: String,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val (region, clientId) = ensureCognitoConfig() ?: run {
+                val msg = _authStatusMessage.value ?: "Password reset requires internet connection"
+                onResult?.invoke(false, msg)
+                return@launch
+            }
+            val res = cognito.confirmForgotPassword(region, clientId, email, code, newPassword)
+            res.fold(
+                onSuccess = { msg ->
+                    _authStatusMessage.value = msg
+                    onResult?.invoke(true, msg)
+                },
+                onFailure = { err ->
+                    val msg = "Password update failed: ${err.message ?: "Network unavailable"}"
+                    _authStatusMessage.value = msg
+                    onResult?.invoke(false, msg)
                 }
             )
         }
@@ -315,7 +422,7 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
 
     fun signOutCognito() {
         prefs.clearCognitoSession()
-        _authStatusMessage.value = "Signed out (offline SOS remains active)"
+        _authStatusMessage.value = "Signed out to Guest Mode (local records & offline SOS preserved)"
     }
 
     fun createSyntheticDrill() {
