@@ -6,6 +6,7 @@ import com.resqnet.app.domain.model.CloudSyncStatus
 import com.resqnet.app.domain.model.EmergencyCategory
 import com.resqnet.app.domain.model.LocalDeliveryStatus
 import com.resqnet.app.domain.model.MessageType
+import com.resqnet.app.domain.model.NotificationLifecycleState
 
 class Converters {
     @TypeConverter
@@ -47,4 +48,11 @@ class Converters {
         "SYNCED" -> CloudSyncStatus.SYNCED_TO_AWS
         else -> CloudSyncStatus.entries.firstOrNull { it.name == value } ?: CloudSyncStatus.PENDING
     }
+
+    @TypeConverter
+    fun fromNotificationState(value: NotificationLifecycleState): String = value.name
+
+    @TypeConverter
+    fun toNotificationState(value: String): NotificationLifecycleState =
+        NotificationLifecycleState.fromString(value)
 }

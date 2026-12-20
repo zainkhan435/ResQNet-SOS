@@ -29,7 +29,11 @@ data class UserSettings(
     val cognitoIdToken: String = "",
     val cognitoUserPoolId: String = "",
     val cognitoClientId: String = "",
-    val cognitoRegion: String = ""
+    val cognitoRegion: String = "",
+    val preferredLanguage: String = "en",
+    val disasterModeEnabled: Boolean = false,
+    val darkThemeEnabled: Boolean = false,
+    val springBootApiUrl: String = ""
 ) {
     val isSignedIn: Boolean get() = cognitoIdToken.isNotBlank()
 }
@@ -72,7 +76,11 @@ class AppPreferences(context: Context) {
             cognitoIdToken = prefs.getString(KEY_COGNITO_TOKEN, "") ?: "",
             cognitoUserPoolId = prefs.getString(KEY_COGNITO_POOL_ID, "") ?: "",
             cognitoClientId = prefs.getString(KEY_COGNITO_CLIENT_ID, "") ?: "",
-            cognitoRegion = prefs.getString(KEY_COGNITO_REGION, "") ?: ""
+            cognitoRegion = prefs.getString(KEY_COGNITO_REGION, "") ?: "",
+            preferredLanguage = prefs.getString(KEY_PREFERRED_LANG, "en") ?: "en",
+            disasterModeEnabled = prefs.getBoolean(KEY_DISASTER_MODE, false),
+            darkThemeEnabled = prefs.getBoolean(KEY_DARK_THEME, false),
+            springBootApiUrl = prefs.getString(KEY_SPRING_BOOT_URL, "") ?: ""
         )
     }
 
@@ -141,6 +149,26 @@ class AppPreferences(context: Context) {
         _settings.value = loadSettings()
     }
 
+    fun setPreferredLanguage(langCode: String) {
+        prefs.edit().putString(KEY_PREFERRED_LANG, langCode.trim().lowercase()).apply()
+        _settings.value = loadSettings()
+    }
+
+    fun setDisasterMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DISASTER_MODE, enabled).apply()
+        _settings.value = loadSettings()
+    }
+
+    fun setDarkTheme(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DARK_THEME, enabled).apply()
+        _settings.value = loadSettings()
+    }
+
+    fun updateSpringBootUrl(url: String) {
+        prefs.edit().putString(KEY_SPRING_BOOT_URL, url.trim().trimEnd('/')).apply()
+        _settings.value = loadSettings()
+    }
+
     private companion object {
         const val KEY_DEVICE_ID = "device_id"
         const val KEY_DISPLAY_NAME = "display_name"
@@ -160,5 +188,9 @@ class AppPreferences(context: Context) {
         const val KEY_COGNITO_POOL_ID = "cognito_pool_id"
         const val KEY_COGNITO_CLIENT_ID = "cognito_client_id"
         const val KEY_COGNITO_REGION = "cognito_region"
+        const val KEY_PREFERRED_LANG = "preferred_lang"
+        const val KEY_DISASTER_MODE = "disaster_mode"
+        const val KEY_DARK_THEME = "dark_theme"
+        const val KEY_SPRING_BOOT_URL = "spring_boot_api_url"
     }
 }

@@ -376,6 +376,9 @@ fun ResQNetNavGraph(
                 arguments = listOf(navArgument("sosId") { type = NavType.StringType })
             ) { backStack ->
                 val sosId = backStack.arguments?.getString("sosId").orEmpty()
+                LaunchedEffect(sosId) {
+                    if (sosId.isNotBlank()) viewModel.markSosReadAndSilence(sosId)
+                }
                 val report by viewModel.observeReport(sosId).collectAsState(initial = null)
                 EmergencyDetailsScreen(
                     report = report,

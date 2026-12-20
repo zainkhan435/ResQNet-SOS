@@ -4,12 +4,14 @@ import com.resqnet.app.domain.model.MessageType
 import com.resqnet.app.domain.model.ProtocolCodec
 import com.resqnet.app.domain.model.ProtocolConstants
 import com.resqnet.app.domain.model.ProtocolMessage
+import com.resqnet.app.security.OfflineSecurityManager
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,15 +55,19 @@ class TcpTransportEngine(
     private val displayNameProvider: () -> String,
     private val knownIdsProvider: suspend () -> List<String>,
     private val onHandshakeSyncNeeded: suspend (socketId: String, missingIds: List<String>) -> Unit = { _, _ -> },
-    private val onRetryPendingNeeded: suspend () -> Unit = {}
+    private val onRetryPendingNeeded: suspend () -> Unit = {},
+    val routingPolicy: MeshRoutingPolicy = MeshRoutingPolicy()
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
     private val sessions = ConcurrentHashMap<String, PeerSession>()
+    private val scheduler = PriorityPacketScheduler()
+    private val writerWake = Channel<Unit>(Channel.CONFLATED)
     private var serverJob: Job? = null
     private var serverSocket: ServerSocket? = null
     private var clientConnectJob: Job? = null
     private var retryLoopJob: Job? = null
+    private var writerJob: Job? = null
 
     private val _status = MutableStateFlow(TcpEngineStatus())
     val status: StateFlow<TcpEngineStatus> = _status.asStateFlow()
@@ -70,6 +76,19 @@ class TcpTransportEngine(
     val inboundPackets: SharedFlow<InboundPacket> = _inboundPackets.asSharedFlow()
 
     init {
+        writerJob = scope.launch {
+            while (isActive) {
+                var frame = scheduler.pollNext()
+                if (frame == null) {
+                    writerWake.receiveCatching()
+                    frame = scheduler.pollNext() ?: continue
+                }
+                while (frame != null && isActive) {
+                    dispatchFrameOnWire(frame)
+                    frame = scheduler.pollNext()
+                }
+            }
+        }
         retryLoopJob = scope.launch {
             while (isActive) {
                 delay(15_000L)
@@ -78,6 +97,49 @@ class TcpTransportEngine(
                 }
             }
         }
+    }
+
+    private fun dispatchFrameOnWire(frame: PriorityPacketScheduler.PrioritizedFrame) {
+        val line = ProtocolCodec.encodeNdjson(frame.message)
+        val targetId = frame.targetSocketId
+        if (targetId != null) {
+            val session = sessions[targetId] ?: return
+            if (session.writeLine(line)) {
+                _status.update {
+                    it.copy(
+                        packetsSent = it.packetsSent + 1,
+                        lastEvent = "Sent ${frame.message.type} to ${session.displayName ?: session.remoteIp}"
+                    )
+                }
+            } else {
+                sessions.remove(targetId)
+                session.closeQuietly()
+                publishPeers()
+            }
+            return
+        }
+
+        if (sessions.isEmpty()) return
+        var sentCount = 0
+        for ((id, session) in sessions.entries) {
+            if (id == frame.excludeSocketId) continue
+            if (session.writeLine(line)) {
+                sentCount++
+            } else {
+                sessions.remove(id)
+                session.closeQuietly()
+            }
+        }
+        if (sentCount > 0) {
+            _status.update {
+                it.copy(
+                    packetsSent = it.packetsSent + sentCount,
+                    packetsForwarded = if (frame.isForward) it.packetsForwarded + sentCount else it.packetsForwarded,
+                    lastEvent = "${if (frame.isForward) "Relayed" else "Sent"} ${frame.message.type} to $sentCount peer(s)"
+                )
+            }
+        }
+        publishPeers()
     }
 
     private class PeerSession(
@@ -190,6 +252,8 @@ class TcpTransportEngine(
 
     fun shutdown() {
         retryLoopJob?.cancel()
+        writerJob?.cancel()
+        writerWake.close()
         stopAllConnections()
         scope.cancel()
     }
@@ -253,23 +317,37 @@ class TcpTransportEngine(
     }
 
     private suspend fun sendHandshake(session: PeerSession) {
+        val origin = deviceIdProvider()
+        val display = displayNameProvider()
+        val ts = System.currentTimeMillis()
+        val identity = OfflineSecurityManager.getOrCreateLocalIdentity()
+        val pubKeyB64 = OfflineSecurityManager.encodePublicKey(identity.public)
+        val nonce = OfflineSecurityManager.randomNonceB64()
+        val handshakePayload = "$origin|$ts|$nonce|$pubKeyB64"
+        val signature = OfflineSecurityManager.signEcdsa(handshakePayload, identity.private)
+
         val hello = ProtocolMessage(
             type = MessageType.HELLO.name,
-            origin = deviceIdProvider(),
-            name = displayNameProvider(),
-            ttl = 0
+            origin = origin,
+            name = display,
+            ts = ts,
+            ttl = 0,
+            senderPubKey = pubKeyB64,
+            keyExchangeAlg = OfflineSecurityManager.ALG_ECDH_P256,
+            nonce = nonce,
+            signature = signature
         )
-        sendToSocket(session.socketId, hello)
+        session.writeLine(ProtocolCodec.encodeNdjson(hello))
 
         val knownIds = knownIdsProvider().take(200)
         val have = ProtocolMessage(
             type = MessageType.HAVE.name,
-            origin = deviceIdProvider(),
-            name = displayNameProvider(),
+            origin = origin,
+            name = display,
             ttl = 0,
             haveIds = knownIds
         )
-        sendToSocket(session.socketId, have)
+        session.writeLine(ProtocolCodec.encodeNdjson(have))
     }
 
     private suspend fun handleRawLine(session: PeerSession, line: String) {
@@ -290,6 +368,27 @@ class TcpTransportEngine(
             MessageType.HELLO -> {
                 session.deviceId = message.origin
                 session.displayName = message.name
+                val pubKey = message.senderPubKey
+                val alg = message.keyExchangeAlg
+                val nonce = message.nonce
+                val sig = message.signature
+                if (!pubKey.isNullOrBlank() && !alg.isNullOrBlank() && !nonce.isNullOrBlank()) {
+                    if (OfflineSecurityManager.validateNotReplay(nonce, message.ts)) {
+                        val payload = "${message.origin}|${message.ts}|$nonce|$pubKey"
+                        val ok = OfflineSecurityManager.registerAuthenticatedPeer(
+                            peerDeviceId = message.origin,
+                            peerPubKeyB64 = pubKey,
+                            alg = alg,
+                            handshakePayload = payload,
+                            signatureB64 = sig
+                        )
+                        if (!ok) {
+                            _status.update {
+                                it.copy(lastError = "HELLO signature check failed for ${message.origin}")
+                            }
+                        }
+                    }
+                }
                 publishPeers()
             }
 
@@ -309,7 +408,17 @@ class TcpTransportEngine(
                 }
             }
 
-            MessageType.SOS, MessageType.ACK -> {
+            MessageType.SOS,
+            MessageType.ACK,
+            MessageType.CHAT_DIRECT,
+            MessageType.CHAT_GROUP,
+            MessageType.SAFE_CHECKIN,
+            MessageType.HEARTBEAT,
+            MessageType.MISSING_ALERT,
+            MessageType.RESPONDER_CLAIM,
+            MessageType.MEDIA_HEADER,
+            MessageType.MEDIA_CHUNK,
+            MessageType.MEDIA_ACK -> {
                 _inboundPackets.emit(
                     InboundPacket(
                         message = message,
@@ -323,49 +432,51 @@ class TcpTransportEngine(
         }
     }
 
+    fun sendBatchPrioritized(
+        messages: List<ProtocolMessage>,
+        excludeSocketId: String? = null,
+        isForward: Boolean = false
+    ): Int {
+        val sorted = messages.sortedBy { PriorityPacketScheduler.rankFor(it) }
+        var sentTotal = 0
+        for (msg in sorted) {
+            if (broadcast(msg, excludeSocketId = excludeSocketId, isForward = isForward) > 0) {
+                sentTotal++
+            }
+        }
+        return sentTotal
+    }
+
     fun broadcast(message: ProtocolMessage, excludeSocketId: String? = null, isForward: Boolean = false): Int {
         if (sessions.isEmpty()) return 0
-        val line = ProtocolCodec.encodeNdjson(message)
-        var sentCount = 0
-        for ((id, session) in sessions.entries) {
-            if (id == excludeSocketId) continue
-            if (session.writeLine(line)) {
-                sentCount++
-            } else {
-                sessions.remove(id)
-                session.closeQuietly()
-            }
+        if (isForward && !routingPolicy.shouldForwardFrame(message, deviceIdProvider())) {
+            return 0
         }
-        if (sentCount > 0) {
-            _status.update {
-                it.copy(
-                    packetsSent = it.packetsSent + sentCount,
-                    packetsForwarded = if (isForward) it.packetsForwarded + sentCount else it.packetsForwarded,
-                    lastEvent = "${if (isForward) "Relayed" else "Sent"} ${message.type} to $sentCount peer(s)"
-                )
-            }
-        }
-        publishPeers()
-        return sentCount
+        val targetCount = sessions.keys.count { it != excludeSocketId }
+        if (targetCount <= 0) return 0
+        scheduler.enqueue(
+            message = message,
+            targetSocketId = null,
+            excludeSocketId = excludeSocketId,
+            isForward = isForward
+        )
+        writerWake.trySend(Unit)
+        return targetCount
     }
 
     fun sendToSocket(socketId: String, message: ProtocolMessage): Boolean {
-        val session = sessions[socketId] ?: return false
-        val ok = session.writeLine(ProtocolCodec.encodeNdjson(message))
-        if (ok) {
-            _status.update {
-                it.copy(
-                    packetsSent = it.packetsSent + 1,
-                    lastEvent = "Sent ${message.type} to ${session.displayName ?: session.remoteIp}"
-                )
-            }
-        } else {
-            sessions.remove(socketId)
-            session.closeQuietly()
-            publishPeers()
-        }
-        return ok
+        if (!sessions.containsKey(socketId)) return false
+        scheduler.enqueue(
+            message = message,
+            targetSocketId = socketId,
+            excludeSocketId = null,
+            isForward = false
+        )
+        writerWake.trySend(Unit)
+        return true
     }
+
+    fun pendingQueueSize(): Int = scheduler.size()
 
     private fun publishPeers() {
         val peers = sessions.values.map {

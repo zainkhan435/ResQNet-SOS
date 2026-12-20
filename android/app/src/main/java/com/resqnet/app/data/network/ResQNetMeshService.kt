@@ -21,6 +21,7 @@ import com.resqnet.app.MainActivity
 import com.resqnet.app.R
 import com.resqnet.app.ResQNetApplication
 import com.resqnet.app.data.local.SosEntity
+import com.resqnet.app.domain.model.BleEmergencyBeaconCodec
 import com.resqnet.app.domain.model.BleEmergencyDetection
 import com.resqnet.app.domain.model.SeverityCalculator
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +32,7 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 class ResQNetMeshService : Service() {
 
@@ -40,6 +42,8 @@ class ResQNetMeshService : Service() {
 
     private val binder = LocalBinder()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val silencedKeys = ConcurrentHashMap.newKeySet<String>()
+    private val notifiedKeys = ConcurrentHashMap.newKeySet<String>()
 
     override fun onCreate() {
         super.onCreate()
@@ -88,13 +92,69 @@ class ResQNetMeshService : Service() {
                 }
             }
         }
+
+        // Disaster Mode adaptive heartbeat + missing device monitor loop
+        serviceScope.launch {
+            while (true) {
+                val cfg = app.container.preferences.settings.value
+                val battery = com.resqnet.app.util.LocationHelper.getBatteryPercentage(this@ResQNetMeshService)
+                if (cfg.disasterModeEnabled) {
+                    val loc = com.resqnet.app.util.LocationHelper.getBestLastKnownLocation(this@ResQNetMeshService)
+                    repo.broadcastHeartbeat(loc, battery)
+                    val missingList = repo.checkMissingDevices()
+                    missingList.forEach { missing ->
+                        if (cfg.notificationsEnabled) {
+                            showMissingDeviceNotification(missing.deviceId, missing.displayName, missing.lastLat, missing.lastLng)
+                        }
+                    }
+                    kotlinx.coroutines.delay(if ((battery ?: 50) <= 20) 60_000L else 30_000L)
+                } else {
+                    kotlinx.coroutines.delay(60_000L)
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action
+        if (action == ACTION_SILENCE_ALERT) {
+            val sosId = intent.getStringExtra(MainActivity.EXTRA_SOS_ID)
+            val beaconTag = intent.getStringExtra(MainActivity.EXTRA_BEACON_TAG)
+            silenceEmergencyAlert(sosId, beaconTag)
+            return START_STICKY
+        }
         val app = application as? ResQNetApplication
         app?.container?.meshController?.refreshEnvironmentState()
         app?.container?.meshController?.ensureBleMonitoringActive()
         return START_STICKY
+    }
+
+    fun silenceEmergencyAlert(sosId: String?, beaconTag: String?) {
+        stopVibrationNow()
+        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (!beaconTag.isNullOrBlank()) {
+            silencedKeys.add("BLE:$beaconTag")
+            mgr.cancel(BLE_NOTIFICATION_BASE_ID + (beaconTag.hashCode() and 0x7FFF))
+        }
+        if (!sosId.isNullOrBlank()) {
+            silencedKeys.add("SOS:$sosId")
+            val derivedTag = BleEmergencyBeaconCodec.deriveBeaconTagHex(sosId)
+            silencedKeys.add("BLE:$derivedTag")
+            mgr.cancel(ALERT_NOTIFICATION_BASE_ID + (sosId.hashCode() and 0x7FFF))
+            mgr.cancel(BLE_NOTIFICATION_BASE_ID + (derivedTag.hashCode() and 0x7FFF))
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun stopVibrationNow() {
+        runCatching {
+            val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            vibrator?.cancel()
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -150,6 +210,10 @@ class ResQNetMeshService : Service() {
     }
 
     private fun showBleEmergencyAlertNotification(detection: BleEmergencyDetection) {
+        val key = "BLE:${detection.beaconTagHex}"
+        if (silencedKeys.contains(key) || !notifiedKeys.add(key)) {
+            return
+        }
         val tapIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(MainActivity.EXTRA_OPEN_EMERGENCY_RECEIVE, true)
@@ -184,6 +248,7 @@ class ResQNetMeshService : Service() {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(true)
             .setVibrate(longArrayOf(0L, 450L, 150L, 450L, 150L, 650L))
             .setAutoCancel(true)
             .setContentIntent(openAppIntent)
@@ -210,6 +275,9 @@ class ResQNetMeshService : Service() {
     }
 
     private fun showCompleteSosReceivedNotification(sos: SosEntity, quietUpdate: Boolean) {
+        if (sos.alertSilenced || silencedKeys.contains("SOS:${sos.id}") || !notifiedKeys.add("SOS:${sos.id}")) {
+            return
+        }
         val tapIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(MainActivity.EXTRA_SOS_ID, sos.id)
@@ -234,6 +302,7 @@ class ResQNetMeshService : Service() {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(if (quietUpdate) NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_HIGH)
+            .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setSilent(quietUpdate)
             .setContentIntent(openAppIntent)
@@ -241,6 +310,26 @@ class ResQNetMeshService : Service() {
 
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         mgr.notify(ALERT_NOTIFICATION_BASE_ID + (sos.id.hashCode() and 0x7FFF), notif)
+    }
+
+    private fun showMissingDeviceNotification(deviceId: String, displayName: String, lat: Double?, lng: Double?) {
+        val locInfo = if (lat != null && lng != null) {
+            "Last known GPS: ${"%.5f".format(lat)}, ${"%.5f".format(lng)}."
+        } else {
+            "Last known location unavailable."
+        }
+        val body = "EMERGENCY: Previously detected ResQNet device ($displayName) is no longer reachable. $locInfo Please investigate if safe."
+        val notif = NotificationCompat.Builder(this, BLE_ALERT_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("🚨 MISSING DEVICE DETECTED: $displayName")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .build()
+        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        mgr.notify(MISSING_NOTIFICATION_BASE_ID + (deviceId.hashCode() and 0x7FFF), notif)
     }
 
     private fun updateForegroundNotification(state: MeshTransportState) {
@@ -285,10 +374,21 @@ class ResQNetMeshService : Service() {
         const val NOTIFICATION_ID = 4101
         const val ALERT_NOTIFICATION_BASE_ID = 4200
         const val BLE_NOTIFICATION_BASE_ID = 4500
+        const val MISSING_NOTIFICATION_BASE_ID = 4700
+        const val ACTION_SILENCE_ALERT = "com.resqnet.app.ACTION_SILENCE_ALERT"
 
         fun start(context: Context) {
             val intent = Intent(context, ResQNetMeshService::class.java)
             context.startForegroundService(intent)
+        }
+
+        fun silenceAlert(context: Context, sosId: String?, beaconTag: String?) {
+            val intent = Intent(context, ResQNetMeshService::class.java).apply {
+                action = ACTION_SILENCE_ALERT
+                putExtra(MainActivity.EXTRA_SOS_ID, sosId)
+                putExtra(MainActivity.EXTRA_BEACON_TAG, beaconTag)
+            }
+            runCatching { context.startService(intent) }
         }
     }
 }

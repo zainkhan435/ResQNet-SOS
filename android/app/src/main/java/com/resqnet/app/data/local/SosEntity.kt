@@ -8,6 +8,7 @@ import com.resqnet.app.domain.model.EmergencyCategory
 import com.resqnet.app.domain.model.GeoLocation
 import com.resqnet.app.domain.model.LocalDeliveryStatus
 import com.resqnet.app.domain.model.MessageType
+import com.resqnet.app.domain.model.NotificationLifecycleState
 import com.resqnet.app.domain.model.ProtocolConstants
 import com.resqnet.app.domain.model.ProtocolMessage
 
@@ -52,7 +53,16 @@ data class SosEntity(
     val localAttachmentUri: String? = null,
     val s3AttachmentKey: String? = null,
     val beaconBroadcasted: Boolean = false,
-    val detectedViaBle: Boolean = false
+    val detectedViaBle: Boolean = false,
+    val notificationState: NotificationLifecycleState = NotificationLifecycleState.RECEIVED,
+    val alertSilenced: Boolean = false,
+    val voiceNoteUri: String? = null,
+    val voiceNoteKey: String? = null,
+    val voiceNoteDurationSec: Int = 0,
+    val claimedByResponderId: String? = null,
+    val claimedByResponderName: String? = null,
+    val responderClaimStatus: String? = null,
+    val locationAltitude: Double? = null
 ) {
     fun relayPathList(): List<String> =
         relayPathCsv.split("|").map { it.trim() }.filter { it.isNotEmpty() }
@@ -76,7 +86,7 @@ data class SosEntity(
         injured = injuredCount,
         text = description,
         loc = if (latitude != null && longitude != null) {
-            GeoLocation(latitude, longitude, locationAccuracy)
+            GeoLocation(latitude, longitude, locationAccuracy, locationAltitude)
         } else {
             null
         },
@@ -84,7 +94,8 @@ data class SosEntity(
         expiresAt = expiresAtMs,
         relayPath = relayPathList().ifEmpty { listOfNotNull(senderName ?: originDeviceId) },
         reachedDevices = reachedDevicesList().ifEmpty { null },
-        attachmentKey = s3AttachmentKey
+        attachmentKey = s3AttachmentKey,
+        voiceAttachmentKey = voiceNoteKey
     )
 
     fun toAckProtocolMessage(): ProtocolMessage? {

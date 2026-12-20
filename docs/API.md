@@ -199,3 +199,21 @@ Response `200 OK`: `{ "ok": true, "objectKey": "attachments/b7b6a0c4...-17653014
 
 ### `GET /v1/attachments/presign?key=attachments/...`
 Response `200 OK`: `{ "ok": true, "objectKey": "attachments/...", "downloadUrl": "https://...", "expiresInSeconds": 900 }`
+
+---
+
+## 8. Java Spring Boot Backend Extended Endpoints (`backend-java/`)
+
+When deployed or run via Spring Boot (`port 8080`, Servlet stack with AWS SDK v2), ResQNet preserves every `/v1/*` contract above and adds:
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `POST` / `GET` | `/v1/chat/messages` | `x-api-key` / Cognito | Sync and query 1-to-1 and emergency group messages (`conversationId`, `groupId`) |
+| `POST` / `GET` | `/v1/checkin` | `x-api-key` / Cognito | Record and query `"I AM SAFE"` emergency check-ins |
+| `POST` / `GET` | `/v1/heartbeats` | `x-api-key` / Cognito | Track Disaster Mode device reachability (`ONLINE`, `OUT_OF_RANGE`, `MISSING_ALERT`) + trigger SNS missing-device alert |
+| `GET` | `/v1/map/zones` | `x-api-key` / Cognito | Reference shelters, hospitals, and safe zones for offline map caching |
+| `POST` | `/v1/responder/claim` | `x-api-key` / Cognito | Atomic responder assignment lock (returns `409 Conflict` to prevent duplicate rescue dispatches) |
+| `POST` / `GET` | `/v1/users/profile`, `/v1/users/emergency-card` | `x-api-key` / Cognito | Profile & consent-gated medical Emergency Card backup |
+| `POST` | `/v1/sync/batch` | `x-api-key` / Cognito | Combined offline-to-cloud batch synchronization of SOS, ACK, chats, and heartbeats |
+| `POST` / `GET` | `/v1/ai/assist`, `/v1/ai/capabilities` | `x-api-key` / Cognito | Hybrid Gemini + OpenAI assistant with verified offline emergency safety fallback (keys backend-only) |
+| `GET` | `/actuator/health`, `/actuator/metrics` | Open / Authorized | Spring Boot Actuator observability endpoints |

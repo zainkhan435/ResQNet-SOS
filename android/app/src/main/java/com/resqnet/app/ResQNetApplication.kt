@@ -37,7 +37,8 @@ class AppContainer(private val application: Application) {
             appContext = application,
             sosDao = database.sosDao(),
             preferences = preferences,
-            cloudApiClient = cloudApiClient
+            cloudApiClient = cloudApiClient,
+            extendedDao = database.extendedDao()
         )
         meshController.initialize()
         scope.launch {
@@ -62,6 +63,7 @@ class ResQNetApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.resqnet.app.security.OfflineSecurityManager.initializePersistentIdentity(applicationContext)
         container = AppContainer(this)
     }
 }

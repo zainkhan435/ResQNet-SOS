@@ -288,4 +288,156 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
             repo.clearSyntheticDrills()
         }
     }
+
+    // --- Extended Platform Capabilities (Voice, Photo, Chat, Disaster Mode, Check-in, Responder Claim, AI) ---
+
+    val groups = repo.observeGroups()
+    val safeCheckIns = repo.observeSafeCheckIns()
+    val allChatMessages = repo.observeAllChatMessages()
+    val mediaTransfers = repo.observeAllMediaTransfers()
+    val heartbeats = repo.observeHeartbeats()
+    val emergencyCard = repo.observeEmergencyCard()
+    val locationHistory = repo.observeLocationHistory()
+
+    fun observeConversation(peerDeviceId: String) = repo.observeConversation(peerDeviceId)
+    fun observeGroupMessages(groupId: String) = repo.observeGroupMessages(groupId)
+
+    fun submitSosExtended(
+        category: EmergencyCategory,
+        description: String,
+        peopleCount: Int,
+        injuredCount: Int,
+        priorityOverride: Int?,
+        includeLocation: Boolean,
+        manualLocation: GeoLocation?,
+        localAttachmentUri: String?,
+        voiceNotePath: String?,
+        voiceNoteDurationSec: Int,
+        onCreated: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val resolvedLoc = if (includeLocation) manualLocation ?: captureCurrentLocation() else null
+            val created = repo.createAndSendSos(
+                category = category,
+                description = description,
+                peopleCount = peopleCount,
+                injuredCount = injuredCount,
+                location = resolvedLoc,
+                priorityOverride = priorityOverride,
+                localAttachmentUri = localAttachmentUri,
+                voiceNotePath = voiceNotePath,
+                voiceNoteDurationSec = voiceNoteDurationSec
+            )
+            onCreated(created.id)
+        }
+    }
+
+    fun markSosReadAndSilence(sosId: String) {
+        viewModelScope.launch { repo.markSosReadAndSilence(sosId) }
+    }
+
+    fun sendDirectMessage(
+        recipientId: String,
+        text: String?,
+        voicePath: String?,
+        voiceDurationSec: Int,
+        photoUri: String?,
+        shareLocation: Boolean,
+        onDone: (String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val loc = if (shareLocation) captureCurrentLocation() else null
+            val saved = repo.sendDirectMessage(recipientId, text, voicePath, voiceDurationSec, photoUri, loc)
+            onDone(saved?.messageId)
+        }
+    }
+
+    fun sendGroupMessage(
+        groupId: String,
+        groupName: String,
+        text: String?,
+        voicePath: String?,
+        voiceDurationSec: Int,
+        photoUri: String?,
+        shareLocation: Boolean,
+        onDone: (String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val loc = if (shareLocation) captureCurrentLocation() else null
+            val saved = repo.sendGroupMessage(groupId, groupName, text, voicePath, voiceDurationSec, photoUri, loc)
+            onDone(saved?.messageId)
+        }
+    }
+
+    fun sendSafeCheckIn(note: String, onDone: (String?) -> Unit) {
+        viewModelScope.launch {
+            val saved = repo.sendSafeCheckIn(note, captureCurrentLocation())
+            onDone(saved?.messageId)
+        }
+    }
+
+    fun claimSosAssignment(sosId: String, status: String, note: String?) {
+        viewModelScope.launch { repo.claimSosAssignment(sosId, status, note) }
+    }
+
+    fun startVoiceRecording() = repo.mediaManager.startVoiceRecording()
+    fun stopVoiceRecording() = repo.mediaManager.stopVoiceRecording()
+    fun playAudio(path: String) = repo.mediaManager.playAudio(path)
+    fun stopAudio() = repo.mediaManager.stopAudio()
+
+    fun setDisasterMode(enabled: Boolean) {
+        prefs.setDisasterMode(enabled)
+        if (enabled) {
+            viewModelScope.launch {
+                val loc = captureCurrentLocation()
+                val bat = LocationHelper.getBatteryPercentage(getApplication())
+                repo.broadcastHeartbeat(loc, bat)
+            }
+        }
+    }
+
+    fun setPreferredLanguage(langCode: String) = prefs.setPreferredLanguage(langCode)
+    fun setDarkTheme(dark: Boolean) = prefs.setDarkTheme(dark)
+    fun updateSpringBootUrl(url: String) = prefs.updateSpringBootUrl(url)
+
+    fun saveEmergencyCard(card: com.resqnet.app.data.local.EmergencyCardEntity) {
+        viewModelScope.launch { repo.saveEmergencyCard(card) }
+    }
+
+    fun askHybridAi(
+        task: String,
+        text: String,
+        targetLang: String,
+        provider: String,
+        onResult: (Map<String, Any>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val url = settings.value.springBootApiUrl.ifBlank { settings.value.cloudApiUrl }
+            val online = isOnline.value && url.isNotBlank()
+            if (online) {
+                val res = container.cloudApiClient.requestAiAssist(
+                    baseUrl = url,
+                    apiKey = settings.value.cloudApiKey,
+                    requestBody = com.resqnet.app.data.remote.AiAssistRequestBody(task, text, targetLang, provider)
+                )
+                val cloudAns = res.getOrNull()
+                if (cloudAns != null && cloudAns.ok && cloudAns.output.isNotBlank()) {
+                    onResult(mapOf(
+                        "ok" to true,
+                        "provider" to cloudAns.provider,
+                        "suggestedCategory" to cloudAns.suggestedCategory,
+                        "output" to cloudAns.output
+                    ))
+                    return@launch
+                }
+            }
+            val offline = com.resqnet.app.ai.OfflineAiEngine.analyzeOffline(text, targetLang)
+            onResult(mapOf(
+                "ok" to true,
+                "provider" to offline.sourceLabel,
+                "suggestedCategory" to offline.suggestedCategory.name,
+                "output" to offline.advice
+            ))
+        }
+    }
 }

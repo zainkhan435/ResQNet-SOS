@@ -1,0 +1,58 @@
+server:
+  port: ${PORT:8080}
+
+spring:
+  application:
+    name: resqnet-backend
+  datasource:
+    url: jdbc:h2:file:./data/resqnet-ops;DB_CLOSE_DELAY=-1;AUTO_SERVER=TRUE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Optional when Cognito is configured; falls back gracefully when blank in local tests
+          jwk-set-uri: ${COGNITO_JWK_SET_URI:https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_666XcIxUW/.well-known/jwks.json}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when_authorized
+
+resqnet:
+  aws:
+    region: ${AWS_REGION:ap-south-1}
+    reports-table-name: ${REPORTS_TABLE_NAME:resqnet-cloud-Reports}
+    attachments-bucket-name: ${ATTACHMENTS_BUCKET_NAME:resqnet-cloud-attachments-831140125288-ap-south-1}
+    alerts-topic-arn: ${ALERTS_TOPIC_ARN:arn:aws:sns:ap-south-1:831140125288:resqnet-cloud-Alerts}
+    cognito-user-pool-id: ${COGNITO_USER_POOL_ID:ap-south-1_666XcIxUW}
+    cognito-client-id: ${COGNITO_CLIENT_ID:6uusj154j480t04qr20lgsl7it}
+    metric-namespace: ${METRIC_NAMESPACE:ResQNet/Cloud}
+    enabled: ${RESQNET_AWS_ENABLED:true}
+  security:
+    api-key: ${RESQNET_API_KEY:}
+    require-api-key: ${RESQNET_REQUIRE_API_KEY:false}
+    allowed-origin: ${ALLOWED_ORIGIN:*}
+  ai:
+    gemini-api-key: ${GEMINI_API_KEY:}
+    gemini-model: ${GEMINI_MODEL:gemini-2.5-flash}
+    openai-api-key: ${OPENAI_API_KEY:}
+    openai-model: ${OPENAI_MODEL:gpt-4o-mini}
+    timeout-seconds: ${AI_TIMEOUT_SECONDS:15}
+    max-daily-requests-per-client: ${AI_DAILY_LIMIT:100}
+    max-input-chars: ${AI_MAX_INPUT_CHARS:4000}
+
+logging:
+  level:
+    root: INFO
+    com.resqnet.cloud: DEBUG

@@ -10,37 +10,42 @@ Citizens trigger structured, severity-scored **SOS alerts** with **automatic BLE
 
 ```
 .
-├── android/                  # Kotlin + Jetpack Compose + Material 3 Android App
-│   ├── app/src/main/         # 15-screen UI, ViewModels, Repository, Room DB, Wi-Fi Direct, TCP, WorkManager
-│   └── app/src/test/         # JVM unit tests (protocol, Room DB, repository, cloud sync)
-├── cloud/                    # AWS Serverless Backend & Live Operations Dashboard
-│   ├── template.yaml         # AWS SAM Infrastructure-as-Code
-│   ├── src/sos_handler/      # Node.js 22 Lambda + DynamoDB + SNS + CloudWatch EMF metrics + tests
-│   └── dashboard/            # Dark-navy Cloud Operations Dashboard connected to API Gateway
+├── android/                  # Kotlin Native Core (BLE, Wi-Fi Direct, TCP 8888, Room v5, WorkManager, Security)
+│   ├── app/src/main/         # Preserved Compose diagnostics/UI + FlutterEngine Add-to-App bridge
+│   └── app/src/test/         # JVM & Robolectric unit/migration/relay/crypto tests
+├── flutter_ui/               # Modern Flutter Material 3 UI Module (Home, Connect/Chat, Offline Map, Triage, Profile/AI)
+│   ├── lib/                  # Screens, Offline OSM tactical map, Voice/Photo chat, EN/HI/KN/TA/TE/ML L10n
+│   └── test/                 # Flutter widget & multilingual tests
+├── backend-java/             # Primary Java 21 Spring Boot 3.4 Backend (Maven, JPA, Security, Actuator, AWS SDK v2)
+│   ├── src/main/java/        # Modular services: SOS, Users, Messaging, Media/S3, Location, SNS, Responder, Sync, Gemini/OpenAI AI
+│   └── src/test/java/        # MockMvc Spring Boot integration tests
+├── cloud/                    # Existing AWS SAM Serverless Infrastructure & Live Web Dashboard (PRESERVED)
+│   ├── template.yaml         # API Gateway, Lambda, DynamoDB, S3, Cognito, SNS, CloudWatch
+│   ├── src/sos_handler/      # Node.js 22 Lambda + EMF metrics + tests
+│   └── dashboard/            # Cloud Operations Web Dashboard
 └── docs/
-    ├── ARCHITECTURE.md       # System, Android, P2P, DB, AWS & Security Architecture + Mermaid diagrams
-    ├── CONTRACT.md           # Versioned v1 NDJSON message protocol & lifecycle state machines
-    ├── API.md                # HTTPS REST API contract
-    ├── DEPLOYMENT.md         # Pre-deployment cost estimate, SAM deploy & teardown guide
-    ├── TESTING.md            # Automated test suites & mandatory 2-phone offline physical test guide
-    └── PRESENTATION.md       # Hackathon explanation & judge Q&A
+    ├── ARCHITECTURE.md       # Complete Platform Architecture (Kotlin + Flutter + Spring Boot + AWS)
+    ├── CONTRACT.md           # Versioned v1 NDJSON message protocol, media chunking & lifecycles
+    ├── API.md                # AWS + Spring Boot HTTPS REST API contract
+    ├── DEPLOYMENT.md         # Deployment & AWS cost guide
+    ├── TESTING.md            # Automated & multi-phone physical verification steps
+    └── PRESENTATION.md       # Demonstration & architecture overview
 ```
 
 ---
 
-## Key Features
-
-- **Automatic BLE SOS Detection (Zero Manual Pairing):** Compact 18-byte non-PII BLE beacons (`0xFE99`) alert nearby ResQNet devices immediately with high-priority sound + vibration notifications, then initiate Wi-Fi Direct discovery/transfer.
-- **100% Offline SOS & Multi-Hop A → B → C Relay:** Uses `WifiP2pManager` (`MeshController` + `ResQNetMeshService`) + persistent NDJSON TCP sockets on port `8888`, TTL/expiration bounds, and UUID deduplication.
-- **Dual Independent Lifecycles (8 Tracked Milestones):**
-  - Distinguishes: Saved locally, Emergency beacon broadcast, Emergency detected (BLE), Queued, Sent to peer, Delivered to peer (`HAVE`), Forwarded through relay, and Synchronized with AWS.
-- **Unified Versioned Protocol (`v=1`):** Supports `SOS`, `ACK`, `HELLO`, and `HAVE` delta-inventory & receipt propagation.
-- **Minimalist Light Purple-Blue UI:** Clean white (`#FFFFFF`) and light-grey (`#F6F7FB`) surfaces, purple-to-blue gradient accents (`#6366F1` → `#2563EB`), emergency red reserved exclusively for SOS/alerts, 4-tab bottom navigation (`Home`, `Nearby`, `History`, `Profile`), Location Verification screen (with Geocoder + accuracy radius), and Emergency Tracking visualization.
-- **7-Service Serverless AWS Backend:** API Gateway, Lambda, DynamoDB, S3 (presigned photo attachments), SNS, Cognito (optional account auth), and CloudWatch, plus a live HTTPS Cloud Operations Dashboard.
-
----
-
 ## Quick Verification
+
+### Java Spring Boot Backend Tests
+```powershell
+mvn -f backend-java\pom.xml test
+```
+
+### Flutter UI & Localization Tests
+```powershell
+cd flutter_ui
+flutter test
+```
 
 ### Cloud Unit Tests
 ```powershell
@@ -50,8 +55,10 @@ npm test
 
 ### Android Build & Unit Tests
 ```powershell
-cd android
-.\gradlew.bat testDebugUnitTest assembleDebug
+cd flutter_ui
+flutter pub get
+cd ..\android
+.\gradlew.bat testDebugUnitTest assembleDebug assembleRelease
 ```
 
 See [docs/TESTING.md](docs/TESTING.md) for the mandatory two-phone offline physical demonstration steps and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for AWS deployment and cleanup.

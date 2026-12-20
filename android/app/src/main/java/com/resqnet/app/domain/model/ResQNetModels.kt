@@ -19,10 +19,33 @@ enum class MessageType {
     SOS,
     ACK,
     HELLO,
-    HAVE;
+    HAVE,
+    CHAT_DIRECT,
+    CHAT_GROUP,
+    SAFE_CHECKIN,
+    HEARTBEAT,
+    MISSING_ALERT,
+    RESPONDER_CLAIM,
+    MEDIA_HEADER,
+    MEDIA_CHUNK,
+    MEDIA_ACK;
 
     companion object {
         fun fromWire(value: String?): MessageType? = entries.firstOrNull { it.name == value }
+    }
+}
+
+enum class NotificationLifecycleState {
+    RECEIVED,
+    DELIVERED,
+    ACKNOWLEDGED,
+    READ,
+    RESPONDER_ACK,
+    RESOLVED;
+
+    companion object {
+        fun fromString(value: String?): NotificationLifecycleState =
+            entries.firstOrNull { it.name == value } ?: RECEIVED
     }
 }
 
@@ -84,7 +107,10 @@ enum class UserRole(val displayName: String) {
 data class GeoLocation(
     val lat: Double,
     val lng: Double,
-    val acc: Float? = null
+    val acc: Float? = null,
+    val alt: Double? = null,
+    val recordedAtMs: Long? = null,
+    val isLastKnown: Boolean? = null
 )
 
 @Serializable
@@ -108,7 +134,32 @@ data class ProtocolMessage(
     val expiresAt: Long? = null,
     val relayPath: List<String>? = null,
     val reachedDevices: List<String>? = null,
-    val attachmentKey: String? = null
+    val attachmentKey: String? = null,
+    val voiceAttachmentKey: String? = null,
+    // Extended messaging, disaster heartbeat, and resumable media fields (ignored cleanly by v1 peers)
+    val recipientId: String? = null,
+    val groupId: String? = null,
+    val groupName: String? = null,
+    val encryptedPayload: String? = null,
+    val authTag: String? = null,
+    val batteryPct: Int? = null,
+    val disasterMode: Boolean? = null,
+    val claimStatus: String? = null,
+    val mediaId: String? = null,
+    val mediaKind: String? = null,
+    val mimeType: String? = null,
+    val sha256: String? = null,
+    val totalBytes: Long? = null,
+    val durationSec: Int? = null,
+    val chunkIndex: Int? = null,
+    val totalChunks: Int? = null,
+    val chunkDataB64: String? = null,
+    val missingDeviceId: String? = null,
+    // Authenticated ECDH/ECDSA key-exchange & replay protection (ignored cleanly by v1 peers)
+    val senderPubKey: String? = null,
+    val keyExchangeAlg: String? = null,
+    val nonce: String? = null,
+    val signature: String? = null
 )
 
 object SeverityCalculator {
@@ -230,6 +281,21 @@ object ProtocolCodec {
                     errors += "HAVE requires haveIds list (max 200)"
                 }
             }
+
+            MessageType.CHAT_DIRECT,
+            MessageType.CHAT_GROUP -> {
+                if (msg.text.isNullOrBlank() && msg.encryptedPayload.isNullOrBlank() && msg.mediaId.isNullOrBlank() && msg.loc == null) {
+                    errors += "Chat frame must include text, encryptedPayload, mediaId, or location"
+                }
+            }
+
+            MessageType.SAFE_CHECKIN,
+            MessageType.HEARTBEAT,
+            MessageType.MISSING_ALERT,
+            MessageType.RESPONDER_CLAIM,
+            MessageType.MEDIA_HEADER,
+            MessageType.MEDIA_CHUNK,
+            MessageType.MEDIA_ACK -> Unit
         }
 
         return if (errors.isEmpty()) ValidationResult.Valid else ValidationResult.Invalid(errors)
@@ -248,7 +314,18 @@ object ProtocolCodec {
         if (msg.ttl <= 0) return null
         if (isExpired(msg, nowMs)) return null
         val type = MessageType.fromWire(msg.type) ?: return null
-        if (type != MessageType.SOS && type != MessageType.ACK) return null
+        val relayable = setOf(
+            MessageType.SOS,
+            MessageType.ACK,
+            MessageType.CHAT_DIRECT,
+            MessageType.CHAT_GROUP,
+            MessageType.SAFE_CHECKIN,
+            MessageType.MISSING_ALERT,
+            MessageType.RESPONDER_CLAIM,
+            MessageType.MEDIA_HEADER,
+            MessageType.MEDIA_CHUNK
+        )
+        if (type !in relayable) return null
 
         val currentPath = msg.relayPath.orEmpty()
         val nextPath = if (!relayNodeLabel.isNullOrBlank() && currentPath.lastOrNull() != relayNodeLabel) {

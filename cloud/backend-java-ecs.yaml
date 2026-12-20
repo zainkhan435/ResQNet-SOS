@@ -1,0 +1,270 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  ResQNet Java Spring Boot Backend — Production ECS Fargate Deployment Architecture.
+  Preserves existing AWS SAM serverless stack (resqnet-cloud: API Gateway, Lambda, DynamoDB,
+  S3, Cognito, SNS, CloudWatch) while hosting backend-java behind an HTTPS Application Load Balancer.
+  DO NOT DEPLOY without reviewing estimated monthly AWS charges (~$28-$45/mo baseline for 1 Fargate
+  task + ALB; ~$0 when scaled to 0 or deleted).
+
+Parameters:
+  ExistingReportsTableName:
+    Type: String
+    Default: resqnet-cloud-Reports
+  ExistingAttachmentsBucketName:
+    Type: String
+    Default: resqnet-cloud-attachments-831140125288-ap-south-1
+  ExistingAlertsTopicArn:
+    Type: String
+    Default: arn:aws:sns:ap-south-1:831140125288:resqnet-cloud-Alerts
+  ExistingCognitoUserPoolId:
+    Type: String
+    Default: ap-south-1_666XcIxUW
+  ExistingCognitoClientId:
+    Type: String
+    Default: 6uusj154j480t04qr20lgsl7it
+  ContainerImageUri:
+    Type: String
+    Description: ECR URI for built backend-java Docker image (e.g. 831140125288.dkr.ecr.ap-south-1.amazonaws.com/resqnet-backend:2.0.0)
+  AcmCertificateArn:
+    Type: String
+    Default: ''
+    Description: Optional ACM TLS certificate ARN for HTTPS :443 listener (leave blank to deploy HTTP :80 only during staging)
+  SecretsManagerSecretName:
+    Type: String
+    Default: resqnet/backend-secrets
+    Description: AWS Secrets Manager JSON secret containing GEMINI_API_KEY, OPENAI_API_KEY, RESQNET_API_KEY
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  PublicSubnets:
+    Type: List<AWS::EC2::Subnet::Id>
+  DesiredCount:
+    Type: Number
+    Default: 1
+    MinValue: 0
+    MaxValue: 10
+
+Conditions:
+  HasTlsCertificate: !Not [!Equals [!Ref AcmCertificateArn, '']]
+
+Resources:
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /ecs/resqnet-backend-java
+      RetentionInDays: 14
+
+  EcsCluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: resqnet-backend-cluster
+      ClusterSettings:
+        - Name: containerInsights
+          Value: enabled
+
+  AlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: ResQNet ALB ingress (HTTP/HTTPS)
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+
+  TaskSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: ResQNet Fargate task ingress from ALB only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          SourceSecurityGroupId: !Ref AlbSecurityGroup
+
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: ReadBackendSecrets
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${SecretsManagerSecretName}*
+
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ResQNetLeastPrivilegeAwsAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                Resource: !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ExistingReportsTableName}
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject
+                Resource: !Sub arn:aws:s3:::${ExistingAttachmentsBucketName}/*
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref ExistingAlertsTopicArn
+              - Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: '*'
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${SecretsManagerSecretName}*
+
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: resqnet-backend-alb
+      Scheme: internet-facing
+      Type: application
+      SecurityGroups: [!Ref AlbSecurityGroup]
+      Subnets: !Ref PublicSubnets
+
+  TargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: resqnet-backend-tg
+      Port: 8080
+      Protocol: HTTP
+      TargetType: ip
+      VpcId: !Ref VpcId
+      HealthCheckPath: /actuator/health
+      HealthCheckIntervalSeconds: 30
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+
+  HttpsListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Condition: HasTlsCertificate
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 443
+      Protocol: HTTPS
+      Certificates:
+        - CertificateArn: !Ref AcmCertificateArn
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+
+  HttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - !If
+          - HasTlsCertificate
+          - Type: redirect
+            RedirectConfig:
+              Protocol: HTTPS
+              Port: '443'
+              StatusCode: HTTP_301
+          - Type: forward
+            TargetGroupArn: !Ref TargetGroup
+
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: resqnet-backend-java
+      Cpu: '512'
+      Memory: '1024'
+      NetworkMode: awsvpc
+      RequiresCompatibilities: [FARGATE]
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ContainerDefinitions:
+        - Name: resqnet-backend
+          Image: !Ref ContainerImageUri
+          Essential: true
+          PortMappings:
+            - ContainerPort: 8080
+          Environment:
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: REPORTS_TABLE_NAME
+              Value: !Ref ExistingReportsTableName
+            - Name: ATTACHMENTS_BUCKET_NAME
+              Value: !Ref ExistingAttachmentsBucketName
+            - Name: ALERTS_TOPIC_ARN
+              Value: !Ref ExistingAlertsTopicArn
+            - Name: COGNITO_USER_POOL_ID
+              Value: !Ref ExistingCognitoUserPoolId
+            - Name: COGNITO_CLIENT_ID
+              Value: !Ref ExistingCognitoClientId
+            - Name: RESQNET_AWS_ENABLED
+              Value: 'true'
+            - Name: RESQNET_SECRETS_NAME
+              Value: !Ref SecretsManagerSecretName
+            - Name: RESQNET_REQUIRE_API_KEY
+              Value: 'true'
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: backend
+
+  FargateService:
+    Type: AWS::ECS::Service
+    DependsOn: HttpListener
+    Properties:
+      Cluster: !Ref EcsCluster
+      ServiceName: resqnet-backend-service
+      TaskDefinition: !Ref TaskDefinition
+      LaunchType: FARGATE
+      DesiredCount: !Ref DesiredCount
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets: !Ref PublicSubnets
+          SecurityGroups: [!Ref TaskSecurityGroup]
+      LoadBalancers:
+        - ContainerName: resqnet-backend
+          ContainerPort: 8080
+          TargetGroupArn: !Ref TargetGroup
+
+Outputs:
+  BackendAlbDns:
+    Description: Base HTTPS/HTTP URL (append /v1 in ResQNet Settings -> Spring Boot URL)
+    Value: !Sub
+      - '${Proto}://${Dns}/v1'
+      - Proto: !If [HasTlsCertificate, 'https', 'http']
+        Dns: !GetAtt LoadBalancer.DNSName
+  LogGroupName:
+    Value: !Ref LogGroup
+  ClusterName:
+    Value: !Ref EcsCluster

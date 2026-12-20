@@ -347,7 +347,8 @@ class ResQNetDatabaseAndRepoTest {
             .addMigrations(
                 ResQNetDatabase.MIGRATION_1_2,
                 ResQNetDatabase.MIGRATION_2_3,
-                ResQNetDatabase.MIGRATION_3_4
+                ResQNetDatabase.MIGRATION_3_4,
+                ResQNetDatabase.MIGRATION_4_5
             )
             .allowMainThreadQueries()
             .build()

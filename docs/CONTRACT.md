@@ -25,6 +25,17 @@ This contract defines the single canonical JSON schema shared across:
 | `"ACK"` | Responder → Peers / Cloud | Emergency acknowledgement or resolution |
 | `"HELLO"` | Peer ↔ Peer | Link-level capability & device availability handshake |
 | `"HAVE"` | Peer ↔ Peer | Inventory of known `SOS`/`ACK` message IDs for delta sync |
+| `"CHAT_DIRECT"` | Peer ↔ Peer | End-to-end encrypted (`AES-256-GCM`) 1-to-1 message, location, or media reference |
+| `"CHAT_GROUP"` | Peer ↔ Group | Multi-hop emergency group communication with UUID deduplication |
+| `"SAFE_CHECKIN"` | Citizen → Peers / Cloud | `"I AM SAFE"` safety status broadcast to cancel unnecessary rescue alerts |
+| `"HEARTBEAT"` | Disaster Mode Node → Peers | Periodic device availability, last-known GPS, and battery telemetry |
+| `"MISSING_ALERT"` | Disaster Monitor → Peers / Cloud | Alert when a monitored node unexpectedly disappears beyond 150s (uses last-known GPS) |
+| `"RESPONDER_CLAIM"` | Responder → Peers / Cloud | Rescue claim lock (`ASSIGNED` / `EN_ROUTE` / `ON_SCENE` / `COMPLETED`) to prevent duplicate dispatch |
+| `"MEDIA_HEADER"` / `"MEDIA_CHUNK"` / `"MEDIA_ACK"` | Peer ↔ Peer | Resumable 24 KB chunked voice note (`.m4a`) and JPEG photograph transfers with SHA-256 integrity verification |
+
+### 2.4 Notification Suppression Lifecycle
+`RECEIVED` → `DELIVERED` → `ACKNOWLEDGED` → `READ` → `RESPONDER_ACK` → `RESOLVED`
+- Tapping a notification or opening Emergency Details sets `READ` + `alertSilenced=true`, cancelling active vibration immediately and suppressing repeat alerts for the same SOS ID. Genuinely new SOS IDs ring/vibrate normally.
 
 ### 2.2 `cat` (Emergency Category — required for `SOS`)
 | Value | Description | Base Severity Weight |

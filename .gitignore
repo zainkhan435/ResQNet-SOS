@@ -15,6 +15,10 @@ captures/
 .cxx/
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.hprof
+*.mbtiles
 signing.properties
 
 # Cloud / AWS / SAM
@@ -36,6 +40,17 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+
+# Java Spring Boot
+backend-java/target/
+backend-java/data/
+*.mv.db
+
+# Flutter generated cache
+flutter_ui/.dart_tool/
+flutter_ui/.flutter-plugins*
+flutter_ui/.packages
+flutter_ui/build/
 
 # OS / Editors
 .DS_Store
