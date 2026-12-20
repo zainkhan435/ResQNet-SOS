@@ -115,6 +115,8 @@ class ResQNetRepository(
 
     fun observeGroups(): Flow<List<EmergencyGroupEntity>>? = extendedDao?.observeGroups()
     fun observeSafeCheckIns(): Flow<List<ChatMessageEntity>>? = extendedDao?.observeSafeCheckIns()
+    fun observeAllChatMessages(): Flow<List<ChatMessageEntity>>? = extendedDao?.observeAllMessages()
+    fun observeAllMediaTransfers(): Flow<List<MediaTransferEntity>>? = extendedDao?.observeAllMediaTransfers()
     fun observeHeartbeats(): Flow<List<DeviceHeartbeatEntity>>? = extendedDao?.observeHeartbeats()
     fun observeEmergencyCard(): Flow<EmergencyCardEntity?>? =
         extendedDao?.observeEmergencyCard(preferences.settings.value.deviceId)
@@ -215,6 +217,12 @@ class ResQNetRepository(
                 sosDao.advanceLocalStatus(entity.id, LocalDeliveryStatus.SENDING)
             }
         }
+        val settings = preferences.settings.value
+        retried += extendedCoordinator?.retryPendingChatsAndMedia(
+            ownDeviceId = settings.deviceId,
+            ownName = settings.displayName,
+            bridge = bridge
+        ) ?: 0
         return retried
     }
 
@@ -822,18 +830,119 @@ class ResQNetRepository(
     suspend fun syncPendingReportsToCloud(): SyncRunOutcome {
         val settings = preferences.settings.value
         val baseUrl = settings.cloudApiUrl.trim()
+        val springUrl = settings.springBootApiUrl.trim()
         val apiKey = settings.cloudApiKey.trim()
         val bearer = settings.cognitoIdToken.trim()
 
-        if (baseUrl.isBlank()) {
-            val msg = "AWS API Gateway URL not configured in Profile/Settings"
+        if (baseUrl.isBlank() && springUrl.isBlank()) {
+            val msg = "Cloud backend URL not configured in Profile/Settings"
             _lastSyncSummary.value = msg
             return SyncRunOutcome(0, 0, shouldRetryLater = false, message = msg)
         }
 
         val pending = sosDao.getPendingCloudSync()
+        val unsyncedChats = extendedDao?.getUnsyncedChats().orEmpty()
+        val heartbeats = extendedDao?.getAllHeartbeats().orEmpty()
+
+        if (pending.isEmpty() && unsyncedChats.isEmpty() && heartbeats.isEmpty()) {
+            val msg = "All local reports are synced with cloud"
+            _lastSyncSummary.value = msg
+            return SyncRunOutcome(0, 0, shouldRetryLater = false, message = msg)
+        }
+
+        // 0. Preferred Java Spring Boot batch sync (/v1/sync/batch) when configured, keeping AWS API Gateway fallback
+        if (springUrl.isNotBlank()) {
+            val sosAndAcks = mutableListOf<ProtocolMessage>()
+            for (entity in pending) {
+                var cur = entity
+                if (!cur.localAttachmentUri.isNullOrBlank() && cur.s3AttachmentKey.isNullOrBlank()) {
+                    tryUploadAttachmentToS3(springUrl, apiKey, cur)?.let { key ->
+                        sosDao.updateAttachmentKey(cur.id, key)
+                        cur = cur.copy(s3AttachmentKey = key)
+                    }
+                }
+                if (!cur.voiceNoteUri.isNullOrBlank() && cur.voiceNoteKey.isNullOrBlank()) {
+                    tryUploadFileToS3(springUrl, apiKey, cur.id, cur.voiceNoteUri!!, "audio/mp4")?.let { key ->
+                        sosDao.updateVoiceNoteKey(cur.id, key)
+                        cur = cur.copy(voiceNoteKey = key)
+                    }
+                }
+                sosAndAcks += cur.toSosProtocolMessage()
+                cur.toAckProtocolMessage()?.let { sosAndAcks += it }
+            }
+            val batchReq = com.resqnet.app.data.remote.SyncBatchRequestBody(
+                sosAndAcks = sosAndAcks,
+                messages = unsyncedChats.map { c ->
+                    com.resqnet.app.data.remote.SyncBatchMessageBody(
+                        messageId = c.messageId,
+                        channelType = c.channelType,
+                        conversationId = c.conversationId,
+                        senderDeviceId = c.senderDeviceId,
+                        senderName = c.senderName,
+                        recipientDeviceId = c.recipientDeviceId,
+                        groupId = c.groupId,
+                        contentType = c.contentType,
+                        textBody = c.textBody,
+                        mediaId = c.mediaId,
+                        latitude = c.latitude,
+                        longitude = c.longitude,
+                        encrypted = c.encrypted,
+                        sentAtMs = c.sentAtMs
+                    )
+                },
+                heartbeats = heartbeats.map { h ->
+                    com.resqnet.app.data.remote.SyncBatchHeartbeatBody(
+                        deviceId = h.deviceId,
+                        displayName = h.displayName,
+                        lastLat = h.lastLat,
+                        lastLng = h.lastLng,
+                        accuracyMeters = h.accuracyMeters,
+                        batteryPercent = h.batteryPercent,
+                        disasterModeActive = h.disasterModeActive,
+                        reachabilityStatus = h.reachabilityStatus,
+                        safetyStatus = h.safetyStatus,
+                        lastSeenMs = h.lastSeenMs
+                    )
+                }
+            )
+            val batchResult = cloudApiClient.syncBatch(springUrl, apiKey, bearer, batchReq)
+            val batchOk = batchResult.getOrNull()
+            if (batchOk != null && batchOk.ok) {
+                val doneMs = System.currentTimeMillis()
+                pending.forEach { e ->
+                    sosDao.updateCloudStatus(
+                        id = e.id,
+                        status = CloudSyncStatus.SYNCED_TO_AWS,
+                        error = null,
+                        retryCount = e.cloudRetryCount,
+                        attemptMs = doneMs,
+                        syncedAtMs = doneMs
+                    )
+                    sosDao.insertEvent(
+                        PeerEventEntity(
+                            messageId = e.id,
+                            direction = "CLOUD_SYNC",
+                            peerAddressOrName = "Spring Boot Backend",
+                            summary = "Batch synced (msgs=${batchOk.messagesSaved}, hb=${batchOk.heartbeatsSaved})"
+                        )
+                    )
+                }
+                if (unsyncedChats.isNotEmpty()) {
+                    extendedDao?.markChatsSynced(unsyncedChats.map { it.messageId })
+                }
+                val summary = "Spring Boot synced ${pending.size} SOS, ${unsyncedChats.size} chat(s), ${heartbeats.size} heartbeat(s)"
+                _lastSyncSummary.value = summary
+                return SyncRunOutcome(pending.size, 0, shouldRetryLater = false, message = summary)
+            }
+            if (baseUrl.isBlank()) {
+                val errMsg = batchResult.exceptionOrNull()?.message ?: "Spring Boot backend unreachable"
+                _lastSyncSummary.value = "Spring Boot sync pending: $errMsg"
+                return SyncRunOutcome(0, pending.size, shouldRetryLater = true, message = errMsg)
+            }
+        }
+
         if (pending.isEmpty()) {
-            val msg = "All local reports are synced with AWS"
+            val msg = "All local SOS reports are synced with AWS"
             _lastSyncSummary.value = msg
             return SyncRunOutcome(0, 0, shouldRetryLater = false, message = msg)
         }
@@ -853,13 +962,20 @@ class ResQNetRepository(
                 syncedAtMs = null
             )
 
-            // 1. Optional S3 attachment upload when internet is available
+            // 1. Optional S3 photo + voice-note attachment upload when internet is available
             var currentEntity = entity
             if (!currentEntity.localAttachmentUri.isNullOrBlank() && currentEntity.s3AttachmentKey.isNullOrBlank()) {
                 val uploadedKey = tryUploadAttachmentToS3(baseUrl, apiKey, currentEntity)
                 if (uploadedKey != null) {
                     sosDao.updateAttachmentKey(currentEntity.id, uploadedKey)
                     currentEntity = currentEntity.copy(s3AttachmentKey = uploadedKey)
+                }
+            }
+            if (!currentEntity.voiceNoteUri.isNullOrBlank() && currentEntity.voiceNoteKey.isNullOrBlank()) {
+                val uploadedVoiceKey = tryUploadFileToS3(baseUrl, apiKey, currentEntity.id, currentEntity.voiceNoteUri!!, "audio/mp4")
+                if (uploadedVoiceKey != null) {
+                    sosDao.updateVoiceNoteKey(currentEntity.id, uploadedVoiceKey)
+                    currentEntity = currentEntity.copy(voiceNoteKey = uploadedVoiceKey)
                 }
             }
 
@@ -966,15 +1082,34 @@ class ResQNetRepository(
         entity: SosEntity
     ): String? {
         val uriStr = entity.localAttachmentUri ?: return null
+        return tryUploadFileToS3(baseUrl, apiKey, entity.id, uriStr, null)
+    }
+
+    private suspend fun tryUploadFileToS3(
+        baseUrl: String,
+        apiKey: String,
+        sosId: String,
+        uriStr: String,
+        forcedContentType: String?
+    ): String? {
         return runCatching {
             val uri = Uri.parse(uriStr)
-            val contentType = appContext.contentResolver.getType(uri) ?: "image/jpeg"
-            val bytes = appContext.contentResolver.openInputStream(uri)?.use { stream ->
-                stream.readBytes()
-            } ?: return null
+            val isFilePath = uri.scheme == null || uri.scheme == "file"
+            val bytes = if (isFilePath) {
+                val f = java.io.File(uri.path ?: uriStr)
+                if (!f.exists()) return null
+                f.readBytes()
+            } else {
+                appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                    stream.readBytes()
+                } ?: return null
+            }
             if (bytes.isEmpty() || bytes.size > 5 * 1024 * 1024) return null
+            val contentType = forcedContentType
+                ?: if (isFilePath && uriStr.endsWith(".m4a", ignoreCase = true)) "audio/mp4"
+                else appContext.contentResolver.getType(uri) ?: "image/jpeg"
 
-            val presign = cloudApiClient.requestPresignedUpload(baseUrl, apiKey, entity.id, contentType)
+            val presign = cloudApiClient.requestPresignedUpload(baseUrl, apiKey, sosId, contentType)
                 .getOrThrow()
             cloudApiClient.uploadToPresignedUrl(presign.uploadUrl, bytes, contentType).getOrThrow()
             presign.objectKey

@@ -6,6 +6,7 @@ import com.resqnet.app.MainActivity
 import com.resqnet.app.ai.MultilingualEmergencyCatalog
 import com.resqnet.app.ai.OfflineAiEngine
 import com.resqnet.app.data.local.EmergencyCardEntity
+import com.resqnet.app.data.maps.MbTilesManager
 import com.resqnet.app.domain.model.AckStatus
 import com.resqnet.app.domain.model.EmergencyCategory
 import com.resqnet.app.domain.model.GeoLocation
@@ -20,12 +21,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+
+interface FlutterMediaActivityHost {
+    fun ensureAudioPermission(onResult: (Boolean) -> Unit)
+    fun ensureCameraPermission(onResult: (Boolean) -> Unit)
+    fun launchCameraCapture(onResult: (String?) -> Unit)
+    fun launchGalleryPicker(onResult: (String?) -> Unit)
+}
 
 /**
  * Bidirectional Platform Channel Bridge connecting the Flutter UI module
@@ -34,10 +43,12 @@ import kotlinx.serialization.json.put
  */
 class FlutterNativeBridge(
     private val context: Context,
-    private val viewModelProvider: () -> ResQNetViewModel?
+    private val viewModelProvider: () -> ResQNetViewModel?,
+    private val mediaHost: FlutterMediaActivityHost? = null
 ) : MethodChannel.MethodCallHandler {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mbTilesManager = MbTilesManager(context)
     private var eventSink: EventChannel.EventSink? = null
     private var streamJob: Job? = null
 
@@ -62,13 +73,35 @@ class FlutterNativeBridge(
     private fun startObservingNativeState() {
         streamJob?.cancel()
         val vm = viewModelProvider() ?: return
+        val coreFlow = combine(
+            vm.settings,
+            vm.transportState,
+            vm.reportsByPriority,
+            vm.isOnline
+        ) { settings, transport, reports, online ->
+            CoreSnapshot(settings, transport, reports, online)
+        }
+        val messagingFlow = combine(
+            vm.allChatMessages ?: flowOf(emptyList()),
+            vm.groups ?: flowOf(emptyList()),
+            vm.safeCheckIns ?: flowOf(emptyList()),
+            vm.mediaTransfers ?: flowOf(emptyList())
+        ) { chats, groups, checkIns, transfers ->
+            MessagingSnapshot(chats, groups, checkIns, transfers)
+        }
+        val telemetryFlow = combine(
+            vm.heartbeats ?: flowOf(emptyList()),
+            vm.emergencyCard ?: flowOf(null),
+            vm.locationHistory ?: flowOf(emptyList())
+        ) { heartbeats, card, locations ->
+            TelemetrySnapshot(heartbeats, card, locations)
+        }
         streamJob = scope.launch {
-            combine(
-                vm.settings,
-                vm.transportState,
-                vm.reportsByPriority,
-                vm.isOnline
-            ) { settings, transport, reports, online ->
+            combine(coreFlow, messagingFlow, telemetryFlow) { core, msg, tel ->
+                val settings = core.settings
+                val transport = core.transport
+                val reports = core.reports
+                val online = core.online
                 buildJsonObject {
                     put("deviceId", settings.deviceId)
                     put("displayName", settings.displayName)
@@ -113,12 +146,167 @@ class FlutterNativeBridge(
                             })
                         }
                     })
+                    put("blePeers", buildJsonArray {
+                        transport.blePeers.forEach { p ->
+                            add(buildJsonObject {
+                                put("deviceName", p.deviceName)
+                                put("deviceAddress", p.deviceAddress)
+                                put("rssi", p.rssi)
+                                put("lastSeenMs", p.lastSeenMs)
+                                put("isEmergencyBeacon", p.isEmergencyBeacon)
+                                put("senderTag", p.senderTag)
+                                put("categoryLabel", p.categoryLabel)
+                                put("priority", p.priority)
+                                put("beaconTagHex", p.beaconTagHex)
+                            })
+                        }
+                    })
+                    put("wifiPeers", buildJsonArray {
+                        transport.discoveredPeers.forEach { p ->
+                            add(buildJsonObject {
+                                put("deviceName", p.deviceName)
+                                put("deviceAddress", p.deviceAddress)
+                                put("status", p.status)
+                                put("statusLabel", p.statusLabel)
+                            })
+                        }
+                    })
+                    put("chatMessages", buildJsonArray {
+                        msg.chats.takeLast(200).forEach { c ->
+                            add(chatMessageJson(c))
+                        }
+                    })
+                    put("groups", buildJsonArray {
+                        msg.groups.forEach { g ->
+                            add(buildJsonObject {
+                                put("groupId", g.groupId)
+                                put("groupName", g.groupName)
+                                put("createdByDeviceId", g.createdByDeviceId)
+                                put("memberIdsCsv", g.memberIdsCsv)
+                                put("lastMessagePreview", g.lastMessagePreview)
+                                put("lastActivityMs", g.lastActivityMs)
+                            })
+                        }
+                    })
+                    put("safeCheckIns", buildJsonArray {
+                        msg.checkIns.take(100).forEach { c ->
+                            add(chatMessageJson(c))
+                        }
+                    })
+                    put("mediaTransfers", buildJsonArray {
+                        msg.transfers.take(100).forEach { t ->
+                            val receivedCount = t.receivedChunksCsv
+                                .split(",")
+                                .count { it.isNotBlank() }
+                            add(buildJsonObject {
+                                put("mediaId", t.mediaId)
+                                put("parentMessageId", t.parentMessageId)
+                                put("mediaKind", t.mediaKind)
+                                put("mimeType", t.mimeType)
+                                put("localPath", t.localPath)
+                                put("sha256", t.sha256)
+                                put("totalBytes", t.totalBytes)
+                                put("chunkSize", t.chunkSize)
+                                put("totalChunks", t.totalChunks)
+                                put("receivedChunksCount", receivedCount)
+                                put("status", t.status)
+                                put("updatedAtMs", t.updatedAtMs)
+                            })
+                        }
+                    })
+                    put("heartbeats", buildJsonArray {
+                        tel.heartbeats.forEach { h ->
+                            add(buildJsonObject {
+                                put("deviceId", h.deviceId)
+                                put("displayName", h.displayName)
+                                put("senderTag", h.senderTag)
+                                put("rssi", h.rssi)
+                                put("lastLat", h.lastLat)
+                                put("lastLng", h.lastLng)
+                                put("accuracyMeters", h.accuracyMeters)
+                                put("batteryPercent", h.batteryPercent)
+                                put("disasterModeActive", h.disasterModeActive)
+                                put("reachabilityStatus", h.reachabilityStatus)
+                                put("safetyStatus", h.safetyStatus)
+                                put("lastSeenMs", h.lastSeenMs)
+                                put("lastCommsMs", h.lastCommsMs)
+                            })
+                        }
+                    })
+                    tel.card?.let { card ->
+                        put("emergencyCard", buildJsonObject {
+                            put("bloodGroup", card.bloodGroup)
+                            put("medicalConditions", card.medicalConditions)
+                            put("emergencyContact", card.emergencyContact)
+                            put("specialAssistance", card.specialAssistance)
+                            put("preferredLanguage", card.preferredLanguage)
+                            put("shareConsent", card.shareConsent)
+                            put("updatedAtMs", card.updatedAtMs)
+                        })
+                    }
+                    put("locationHistory", buildJsonArray {
+                        tel.locations.take(100).forEach { loc ->
+                            add(buildJsonObject {
+                                put("rowId", loc.rowId)
+                                put("deviceId", loc.deviceId)
+                                put("lat", loc.lat)
+                                put("lng", loc.lng)
+                                put("accuracyMeters", loc.accuracyMeters)
+                                put("altitude", loc.altitude)
+                                put("isLastKnown", loc.isLastKnown)
+                                put("recordedAtMs", loc.recordedAtMs)
+                            })
+                        }
+                    })
                 }.toString()
             }.collect { payload ->
                 eventSink?.success(payload)
             }
         }
     }
+
+    private fun chatMessageJson(c: com.resqnet.app.data.local.ChatMessageEntity) = buildJsonObject {
+        put("messageId", c.messageId)
+        put("channelType", c.channelType)
+        put("conversationId", c.conversationId)
+        put("senderDeviceId", c.senderDeviceId)
+        put("senderName", c.senderName ?: c.senderDeviceId)
+        put("recipientDeviceId", c.recipientDeviceId)
+        put("groupId", c.groupId)
+        put("contentType", c.contentType)
+        put("textBody", c.textBody)
+        put("mediaLocalPath", c.mediaLocalPath)
+        put("mediaId", c.mediaId)
+        put("mediaDurationSec", c.mediaDurationSec)
+        put("latitude", c.latitude)
+        put("longitude", c.longitude)
+        put("accuracyMeters", c.accuracyMeters)
+        put("deliveryStatus", c.deliveryStatus)
+        put("encrypted", c.encrypted)
+        put("isMine", c.isMine)
+        put("sentAtMs", c.sentAtMs)
+        put("cloudSynced", c.cloudSynced)
+    }
+
+    private data class CoreSnapshot(
+        val settings: com.resqnet.app.data.local.UserSettings,
+        val transport: com.resqnet.app.data.network.MeshTransportState,
+        val reports: List<com.resqnet.app.data.local.SosEntity>,
+        val online: Boolean
+    )
+
+    private data class MessagingSnapshot(
+        val chats: List<com.resqnet.app.data.local.ChatMessageEntity>,
+        val groups: List<com.resqnet.app.data.local.EmergencyGroupEntity>,
+        val checkIns: List<com.resqnet.app.data.local.ChatMessageEntity>,
+        val transfers: List<com.resqnet.app.data.local.MediaTransferEntity>
+    )
+
+    private data class TelemetrySnapshot(
+        val heartbeats: List<com.resqnet.app.data.local.DeviceHeartbeatEntity>,
+        val card: com.resqnet.app.data.local.EmergencyCardEntity?,
+        val locations: List<com.resqnet.app.data.local.LocationHistoryEntity>
+    )
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         val vm = viewModelProvider()
@@ -221,8 +409,54 @@ class FlutterNativeBridge(
             }
 
             "startVoiceRecording" -> {
-                val res = vm.startVoiceRecording()
-                result.success(mapOf("ok" to res.isSuccess, "path" to res.getOrNull(), "error" to res.exceptionOrNull()?.message))
+                val host = mediaHost
+                if (host != null) {
+                    host.ensureAudioPermission { granted ->
+                        if (!granted) {
+                            result.success(mapOf("ok" to false, "error" to "Microphone permission denied"))
+                        } else {
+                            val res = vm.startVoiceRecording()
+                            result.success(mapOf("ok" to res.isSuccess, "path" to res.getOrNull(), "error" to res.exceptionOrNull()?.message))
+                        }
+                    }
+                } else {
+                    val res = vm.startVoiceRecording()
+                    result.success(mapOf("ok" to res.isSuccess, "path" to res.getOrNull(), "error" to res.exceptionOrNull()?.message))
+                }
+            }
+
+            "requestMediaPermissions" -> {
+                val kind = call.argument<String>("kind") ?: "CAMERA"
+                val host = mediaHost
+                if (host == null) {
+                    result.success(mapOf("granted" to false, "error" to "Activity host unavailable"))
+                } else if (kind == "AUDIO") {
+                    host.ensureAudioPermission { granted -> result.success(mapOf("granted" to granted)) }
+                } else {
+                    host.ensureCameraPermission { granted -> result.success(mapOf("granted" to granted)) }
+                }
+            }
+
+            "capturePhoto" -> {
+                val host = mediaHost
+                if (host == null) {
+                    result.success(mapOf("ok" to false, "error" to "Camera host unavailable"))
+                } else {
+                    host.launchCameraCapture { path ->
+                        result.success(mapOf("ok" to (path != null), "path" to path))
+                    }
+                }
+            }
+
+            "pickPhoto" -> {
+                val host = mediaHost
+                if (host == null) {
+                    result.success(mapOf("ok" to false, "error" to "Gallery host unavailable"))
+                } else {
+                    host.launchGalleryPicker { uriStr ->
+                        result.success(mapOf("ok" to (uriStr != null), "path" to uriStr))
+                    }
+                }
             }
 
             "stopVoiceRecording" -> {
@@ -314,6 +548,103 @@ class FlutterNativeBridge(
             "syncCloudNow" -> {
                 vm.syncNow()
                 result.success(true)
+            }
+
+            "setSpringBootApiUrl" -> {
+                val url = call.argument<String>("url").orEmpty().trim()
+                vm.updateSpringBootUrl(url)
+                result.success(true)
+            }
+
+            "listOfflineMapRegions" -> {
+                scope.launch(Dispatchers.IO) {
+                    val regions = mbTilesManager.listRegions().map { r ->
+                        mapOf(
+                            "regionId" to r.regionId,
+                            "name" to r.name,
+                            "bounds" to r.bounds,
+                            "minZoom" to r.minZoom,
+                            "maxZoom" to r.maxZoom,
+                            "tileCount" to r.tileCount,
+                            "sizeBytes" to r.sizeBytes,
+                            "updatedAtMs" to r.updatedAtMs,
+                            "isStale" to r.isStale
+                        )
+                    }
+                    scope.launch(Dispatchers.Main.immediate) { result.success(regions) }
+                }
+            }
+
+            "getMbTilesTile" -> {
+                val regionId = call.argument<String>("regionId")
+                val z = call.argument<Int>("z") ?: 0
+                val x = call.argument<Int>("x") ?: 0
+                val y = call.argument<Int>("y") ?: 0
+                scope.launch(Dispatchers.IO) {
+                    val bytes = if (!regionId.isNullOrBlank()) {
+                        mbTilesManager.readTile(regionId, z, x, y)
+                    } else {
+                        mbTilesManager.readAnyTile(z, x, y)
+                    }
+                    scope.launch(Dispatchers.Main.immediate) { result.success(bytes) }
+                }
+            }
+
+            "downloadOfflineMapRegion" -> {
+                val name = call.argument<String>("name") ?: "Local Sector"
+                val minLat = call.argument<Double>("minLat") ?: 24.84
+                val minLng = call.argument<Double>("minLng") ?: 66.98
+                val maxLat = call.argument<Double>("maxLat") ?: 24.88
+                val maxLng = call.argument<Double>("maxLng") ?: 67.03
+                val minZoom = call.argument<Int>("minZoom") ?: 13
+                val maxZoom = call.argument<Int>("maxZoom") ?: 14
+                scope.launch(Dispatchers.IO) {
+                    val res = mbTilesManager.downloadRegionPack(name, minLat, minLng, maxLat, maxLng, minZoom, maxZoom)
+                    scope.launch(Dispatchers.Main.immediate) {
+                        val region = res.getOrNull()
+                        if (region != null) {
+                            result.success(
+                                mapOf(
+                                    "ok" to true,
+                                    "regionId" to region.regionId,
+                                    "name" to region.name,
+                                    "tileCount" to region.tileCount,
+                                    "sizeBytes" to region.sizeBytes,
+                                    "updatedAtMs" to region.updatedAtMs,
+                                    "isStale" to region.isStale
+                                )
+                            )
+                        } else {
+                            result.success(mapOf("ok" to false, "error" to (res.exceptionOrNull()?.message ?: "Download failed")))
+                        }
+                    }
+                }
+            }
+
+            "seedOfflineMapDemoPack" -> {
+                val lat = call.argument<Double>("lat") ?: 24.8607
+                val lng = call.argument<Double>("lng") ?: 67.0011
+                scope.launch(Dispatchers.IO) {
+                    val res = mbTilesManager.seedCoordinateGridPack(lat, lng)
+                    scope.launch(Dispatchers.Main.immediate) {
+                        val region = res.getOrNull()
+                        if (region != null) {
+                            result.success(
+                                mapOf(
+                                    "ok" to true,
+                                    "regionId" to region.regionId,
+                                    "name" to region.name,
+                                    "tileCount" to region.tileCount,
+                                    "sizeBytes" to region.sizeBytes,
+                                    "updatedAtMs" to region.updatedAtMs,
+                                    "isStale" to region.isStale
+                                )
+                            )
+                        } else {
+                            result.success(mapOf("ok" to false, "error" to res.exceptionOrNull()?.message))
+                        }
+                    }
+                }
             }
 
             "switchToComposeUi" -> {

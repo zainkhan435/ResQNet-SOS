@@ -146,4 +146,71 @@ class ResQNetCloudBackendTest {
             .andExpect(jsonPath("$.ok").value(true))
             .andExpect(jsonPath("$.suggestedCategory").value("TRAPPED"));
     }
+
+    @Test
+    void batchSyncAndM4aTranscriptionFallbackWork() throws Exception {
+        String batch = """
+            {
+              "sosAndAcks": [
+                {
+                  "v": 1,
+                  "id": "batch-sos-201",
+                  "type": "SOS",
+                  "origin": "dev-batch-a",
+                  "name": "Batch Phone A",
+                  "ts": 1765301600000,
+                  "ttl": 3,
+                  "cat": "FIRE",
+                  "people": 2,
+                  "injured": 0,
+                  "text": "Smoke on rooftop stairwell"
+                }
+              ],
+              "messages": [
+                {
+                  "messageId": "chat-batch-1",
+                  "channelType": "DIRECT",
+                  "conversationId": "dm:a:b",
+                  "senderDeviceId": "dev-batch-a",
+                  "senderName": "Batch Phone A",
+                  "recipientDeviceId": "dev-batch-b",
+                  "contentType": "TEXT",
+                  "textBody": "Heading north to shelter",
+                  "encrypted": true,
+                  "sentAtMs": 1765301601000
+                }
+              ],
+              "heartbeats": [
+                {
+                  "deviceId": "dev-batch-a",
+                  "displayName": "Batch Phone A",
+                  "lastLat": 24.861,
+                  "lastLng": 67.002,
+                  "batteryPercent": 72,
+                  "disasterModeActive": true,
+                  "reachabilityStatus": "ONLINE",
+                  "lastSeenMs": 1765301602000
+                }
+              ]
+            }
+            """;
+        mockMvc.perform(post("/v1/sync/batch").contentType(MediaType.APPLICATION_JSON).content(batch))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.ok").value(true))
+            .andExpect(jsonPath("$.sosProcessed").value(1))
+            .andExpect(jsonPath("$.messagesSaved").value(1))
+            .andExpect(jsonPath("$.heartbeatsSaved").value(1));
+
+        org.springframework.mock.web.MockMultipartFile audioFile =
+            new org.springframework.mock.web.MockMultipartFile(
+                "file", "voice_sos.m4a", "audio/mp4", new byte[]{0, 0, 0, 24, 'f', 't', 'y', 'p', 'M', '4', 'A', ' '}
+            );
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/v1/ai/transcribe")
+                .file(audioFile)
+                .param("language", "en")
+                .param("provider", "OPENAI"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.ok").value(true))
+            .andExpect(jsonPath("$.provider").value("OFFLINE_FALLBACK"));
+    }
 }

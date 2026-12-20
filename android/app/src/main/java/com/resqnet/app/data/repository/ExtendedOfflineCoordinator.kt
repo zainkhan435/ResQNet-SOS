@@ -55,9 +55,15 @@ class ExtendedOfflineCoordinator(
         val msgId = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
         val convId = buildConversationId(senderId, recipientDeviceId)
+        val ecdhSessionKey = OfflineSecurityManager.getPeerSessionKey(recipientDeviceId)
         val encrypted = textBody?.takeIf { it.isNotBlank() }?.let {
-            OfflineSecurityManager.encryptText(it, convId)
+            if (ecdhSessionKey != null) {
+                OfflineSecurityManager.encryptWithKey(it, ecdhSessionKey)
+            } else {
+                OfflineSecurityManager.encryptText(it, convId)
+            }
         }
+        val encAlgTag = if (ecdhSessionKey != null) OfflineSecurityManager.ALG_ECDH_P256 else "AES256-CONV"
 
         var localMediaPath: String? = null
         var mediaId: String? = null
@@ -141,7 +147,11 @@ class ExtendedOfflineCoordinator(
             recipientId = recipientDeviceId,
             text = if (encrypted != null) "[Encrypted Message]" else textBody,
             encryptedPayload = encrypted,
-            authTag = OfflineSecurityManager.signFrame("$msgId|$senderId|$recipientDeviceId|$wireText", authSeed),
+            authTag = if (ecdhSessionKey != null) {
+                encAlgTag
+            } else {
+                OfflineSecurityManager.signFrame("$msgId|$senderId|$recipientDeviceId|$wireText", authSeed)
+            },
             mediaId = mediaId,
             mediaKind = if (contentType == "VOICE") "VOICE_NOTE" else if (contentType == "IMAGE") "PHOTO" else null,
             durationSec = voiceDurationSec,
@@ -404,7 +414,14 @@ class ExtendedOfflineCoordinator(
                     return true
                 }
                 val convId = buildConversationId(message.origin, ownDeviceId)
-                val decrypted = message.encryptedPayload?.let { OfflineSecurityManager.decryptText(it, convId) }
+                val peerKey = if (message.authTag == OfflineSecurityManager.ALG_ECDH_P256) {
+                    OfflineSecurityManager.getPeerSessionKey(message.origin)
+                } else null
+                val decrypted = message.encryptedPayload?.let { payload ->
+                    if (peerKey != null) {
+                        OfflineSecurityManager.decryptWithKey(payload, peerKey)
+                    } else null
+                } ?: message.encryptedPayload?.let { OfflineSecurityManager.decryptText(it, convId) }
                 val contentType = when {
                     message.mediaKind == "VOICE_NOTE" -> "VOICE"
                     message.mediaKind == "PHOTO" -> "IMAGE"
@@ -560,7 +577,8 @@ class ExtendedOfflineCoordinator(
 
             MessageType.MEDIA_HEADER -> {
                 val mediaId = message.mediaId ?: return true
-                if (extendedDao.getMediaTransfer(mediaId) == null) {
+                val existing = extendedDao.getMediaTransfer(mediaId)
+                if (existing == null) {
                     extendedDao.upsertMediaTransfer(
                         MediaTransferEntity(
                             mediaId = mediaId,
@@ -576,6 +594,37 @@ class ExtendedOfflineCoordinator(
                             status = "TRANSFERRING"
                         )
                     )
+                } else if (existing.status == "VERIFIED") {
+                    bridge?.sendToSocket(
+                        fromSocketId,
+                        ProtocolMessage(
+                            id = "mack-$mediaId",
+                            type = MessageType.MEDIA_ACK.name,
+                            origin = ownDeviceId,
+                            name = ownName,
+                            ttl = 0,
+                            ref = existing.parentMessageId,
+                            mediaId = mediaId,
+                            text = "VERIFIED:${existing.sha256.take(12)}"
+                        )
+                    )
+                } else {
+                    val missing = mediaManager.missingChunkIndices(existing)
+                    if (missing.isNotEmpty()) {
+                        bridge?.sendToSocket(
+                            fromSocketId,
+                            ProtocolMessage(
+                                id = "mack-miss-$mediaId-${missing.size}",
+                                type = MessageType.MEDIA_ACK.name,
+                                origin = ownDeviceId,
+                                name = ownName,
+                                ttl = 0,
+                                ref = existing.parentMessageId,
+                                mediaId = mediaId,
+                                text = "MISSING:${missing.joinToString(",")}"
+                            )
+                        )
+                    }
                 }
                 return true
             }
@@ -585,9 +634,17 @@ class ExtendedOfflineCoordinator(
                 val header = extendedDao.getMediaTransfer(mediaId) ?: return true
                 val chunkIndex = message.chunkIndex ?: return true
                 val dataB64 = message.chunkDataB64 ?: return true
+                val alreadyHave = header.receivedChunksCsv
+                    .split(",")
+                    .mapNotNull { it.trim().toIntOrNull() }
+                    .contains(chunkIndex)
+                if (header.status == "VERIFIED" || alreadyHave) {
+                    return true
+                }
                 val updated = mediaManager.storeChunkAndTryAssemble(header, chunkIndex, dataB64)
                 extendedDao.upsertMediaTransfer(updated)
                 if (updated.status == "VERIFIED") {
+                    extendedDao.updateChatDeliveryStatus(updated.parentMessageId, "DELIVERED")
                     bridge?.sendToSocket(
                         fromSocketId,
                         ProtocolMessage(
@@ -605,8 +662,111 @@ class ExtendedOfflineCoordinator(
                 return true
             }
 
+            MessageType.MEDIA_ACK -> {
+                val mediaId = message.mediaId ?: return true
+                val local = extendedDao.getMediaTransfer(mediaId) ?: return true
+                val note = message.text.orEmpty()
+                if (note.startsWith("VERIFIED:")) {
+                    extendedDao.updateChatDeliveryStatus(local.parentMessageId, "DELIVERED")
+                    extendedDao.upsertMediaTransfer(local.copy(status = "VERIFIED", updatedAtMs = System.currentTimeMillis()))
+                } else if (note.startsWith("MISSING:") && local.localPath.isNotBlank()) {
+                    val missing = note.removePrefix("MISSING:")
+                        .split(",")
+                        .mapNotNull { it.trim().toIntOrNull() }
+                    val resumeFrames = mediaManager.buildMissingChunkFrames(
+                        header = local,
+                        missingIndices = missing,
+                        originDeviceId = ownDeviceId,
+                        displayName = ownName
+                    )
+                    resumeFrames.forEach { f -> bridge?.sendToSocket(fromSocketId, f) }
+                }
+                return true
+            }
+
             else -> return false
         }
+    }
+
+    suspend fun retryPendingChatsAndMedia(
+        ownDeviceId: String,
+        ownName: String,
+        bridge: MeshTransportBridge?
+    ): Int {
+        if (bridge == null) return 0
+        var retried = 0
+        val pendingChats = extendedDao.getPendingOutboundChats()
+        for (chat in pendingChats) {
+            val type = when (chat.channelType) {
+                "GROUP" -> MessageType.CHAT_GROUP.name
+                "CHECKIN" -> MessageType.SAFE_CHECKIN.name
+                else -> MessageType.CHAT_DIRECT.name
+            }
+            val encrypted = chat.textBody?.takeIf { chat.encrypted && it.isNotBlank() }?.let {
+                OfflineSecurityManager.encryptText(it, chat.conversationId)
+            }
+            val msg = ProtocolMessage(
+                id = chat.messageId,
+                type = type,
+                origin = ownDeviceId,
+                name = ownName,
+                ts = chat.sentAtMs,
+                ttl = ProtocolConstants.DEFAULT_TTL,
+                recipientId = chat.recipientDeviceId,
+                groupId = chat.groupId,
+                text = if (encrypted == null) chat.textBody else null,
+                encryptedPayload = encrypted,
+                mediaId = chat.mediaId,
+                mediaKind = when (chat.contentType) {
+                    "VOICE" -> "VOICE_NOTE"
+                    "IMAGE" -> "PHOTO"
+                    else -> null
+                },
+                durationSec = chat.mediaDurationSec.takeIf { it > 0 },
+                loc = if (chat.latitude != null && chat.longitude != null) {
+                    GeoLocation(chat.latitude, chat.longitude, chat.accuracyMeters ?: 50f)
+                } else null
+            )
+            val sent = bridge.broadcast(msg)
+            if (sent > 0) {
+                retried++
+                extendedDao.updateChatDeliveryStatus(chat.messageId, "SENT")
+            }
+        }
+
+        val pendingMedia = extendedDao.getPendingMediaTransfers()
+        for (transfer in pendingMedia) {
+            if (transfer.localPath.isBlank()) continue
+            val file = File(transfer.localPath)
+            if (!file.exists()) continue
+            val header = ProtocolMessage(
+                id = "mh-${transfer.mediaId}",
+                type = MessageType.MEDIA_HEADER.name,
+                origin = ownDeviceId,
+                name = ownName,
+                ttl = ProtocolConstants.DEFAULT_TTL,
+                ref = transfer.parentMessageId,
+                mediaId = transfer.mediaId,
+                mediaKind = transfer.mediaKind,
+                mimeType = transfer.mimeType,
+                sha256 = transfer.sha256,
+                totalBytes = transfer.totalBytes,
+                totalChunks = transfer.totalChunks,
+                durationSec = transfer.durationSec
+            )
+            if (bridge.broadcast(header) > 0) {
+                retried++
+                val missing = mediaManager.missingChunkIndices(transfer)
+                val frames = mediaManager.buildMissingChunkFrames(
+                    header = transfer,
+                    missingIndices = missing,
+                    originDeviceId = ownDeviceId,
+                    displayName = ownName
+                )
+                frames.forEach { f -> bridge.broadcast(f) }
+            }
+        }
+        return retried
     }
 
     companion object {

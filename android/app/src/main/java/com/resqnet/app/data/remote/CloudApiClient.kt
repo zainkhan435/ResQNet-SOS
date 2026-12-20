@@ -84,6 +84,53 @@ data class ResponderClaimBody(
     val note: String? = null
 )
 
+@Serializable
+data class SyncBatchMessageBody(
+    val messageId: String,
+    val channelType: String,
+    val conversationId: String,
+    val senderDeviceId: String,
+    val senderName: String? = null,
+    val recipientDeviceId: String? = null,
+    val groupId: String? = null,
+    val contentType: String = "TEXT",
+    val textBody: String? = null,
+    val mediaId: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val encrypted: Boolean = false,
+    val sentAtMs: Long = 0L
+)
+
+@Serializable
+data class SyncBatchHeartbeatBody(
+    val deviceId: String,
+    val displayName: String,
+    val lastLat: Double? = null,
+    val lastLng: Double? = null,
+    val accuracyMeters: Float? = null,
+    val batteryPercent: Int? = null,
+    val disasterModeActive: Boolean = false,
+    val reachabilityStatus: String = "ONLINE",
+    val safetyStatus: String = "UNKNOWN",
+    val lastSeenMs: Long = 0L
+)
+
+@Serializable
+data class SyncBatchRequestBody(
+    val sosAndAcks: List<ProtocolMessage> = emptyList(),
+    val messages: List<SyncBatchMessageBody> = emptyList(),
+    val heartbeats: List<SyncBatchHeartbeatBody> = emptyList()
+)
+
+@Serializable
+data class SyncBatchResponseBody(
+    val ok: Boolean = false,
+    val sosProcessed: Int = 0,
+    val messagesSaved: Int = 0,
+    val heartbeatsSaved: Int = 0
+)
+
 sealed class CloudCallResult {
     data class Success(val status: String, val snsPublished: Boolean = false) : CloudCallResult()
     data class ClientError(val code: Int, val message: String) : CloudCallResult()
@@ -194,6 +241,35 @@ class CloudApiClient(
             }
         } catch (e: Exception) {
             CloudCallResult.TransientFailure(e.message ?: "Network timeout")
+        }
+    }
+
+    suspend fun syncBatch(
+        baseUrl: String,
+        apiKey: String,
+        bearerToken: String = "",
+        batch: SyncBatchRequestBody
+    ): Result<SyncBatchResponseBody> = withContext(Dispatchers.IO) {
+        val cleanUrl = baseUrl.trim().trimEnd('/')
+        if (cleanUrl.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Spring Boot URL is not configured"))
+        }
+        runCatching {
+            val payload = ProtocolCodec.json.encodeToString(SyncBatchRequestBody.serializer(), batch)
+            val req = Request.Builder()
+                .url("$cleanUrl/sync/batch")
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .header("Content-Type", "application/json")
+                .apply {
+                    if (apiKey.isNotBlank()) header("x-api-key", apiKey.trim())
+                    if (bearerToken.isNotBlank()) header("Authorization", "Bearer ${bearerToken.trim()}")
+                }
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw IllegalStateException("Batch sync HTTP ${resp.code}: $raw")
+                ProtocolCodec.json.decodeFromString<SyncBatchResponseBody>(raw)
+            }
         }
     }
 

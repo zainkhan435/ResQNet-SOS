@@ -154,7 +154,12 @@ data class ProtocolMessage(
     val chunkIndex: Int? = null,
     val totalChunks: Int? = null,
     val chunkDataB64: String? = null,
-    val missingDeviceId: String? = null
+    val missingDeviceId: String? = null,
+    // Authenticated ECDH/ECDSA key-exchange & replay protection (ignored cleanly by v1 peers)
+    val senderPubKey: String? = null,
+    val keyExchangeAlg: String? = null,
+    val nonce: String? = null,
+    val signature: String? = null
 )
 
 object SeverityCalculator {

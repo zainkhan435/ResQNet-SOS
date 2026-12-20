@@ -293,6 +293,8 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
 
     val groups = repo.observeGroups()
     val safeCheckIns = repo.observeSafeCheckIns()
+    val allChatMessages = repo.observeAllChatMessages()
+    val mediaTransfers = repo.observeAllMediaTransfers()
     val heartbeats = repo.observeHeartbeats()
     val emergencyCard = repo.observeEmergencyCard()
     val locationHistory = repo.observeLocationHistory()

@@ -99,6 +99,73 @@ public class AiService {
         );
     }
 
+    public Map<String, Object> transcribeAudio(
+        byte[] audioBytes,
+        String filename,
+        String mimeType,
+        String language,
+        String preferredProvider
+    ) {
+        if (audioBytes == null || audioBytes.length == 0) {
+            return Map.of("ok", false, "error", "Audio file is empty");
+        }
+        if (audioBytes.length > 5 * 1024 * 1024) {
+            return Map.of("ok", false, "error", "Audio exceeds 5 MB limit");
+        }
+
+        boolean preferGemini = "GEMINI".equalsIgnoreCase(preferredProvider);
+        if (preferGemini && geminiProvider.isConfigured()) {
+            try {
+                String transcript = geminiProvider.transcribeAudio(audioBytes, mimeType, language);
+                metrics.emitMetric("AiAudioTranscribed", 1);
+                return Map.of(
+                    "ok", true,
+                    "provider", "GEMINI",
+                    "transcript", transcript,
+                    "suggestedCategory", fallbackService.classify(transcript)
+                );
+            } catch (Exception ex) {
+                log.warn("Gemini audio transcription failed, trying OpenAI Whisper: {}", ex.getMessage());
+            }
+        }
+        if (openAiProvider.isConfigured()) {
+            try {
+                String transcript = openAiProvider.transcribeAudio(audioBytes, filename, language);
+                metrics.emitMetric("AiAudioTranscribed", 1);
+                return Map.of(
+                    "ok", true,
+                    "provider", "OPENAI_WHISPER",
+                    "transcript", transcript,
+                    "suggestedCategory", fallbackService.classify(transcript)
+                );
+            } catch (Exception ex) {
+                log.warn("OpenAI Whisper transcription failed: {}", ex.getMessage());
+            }
+        }
+        if (!preferGemini && geminiProvider.isConfigured()) {
+            try {
+                String transcript = geminiProvider.transcribeAudio(audioBytes, mimeType, language);
+                metrics.emitMetric("AiAudioTranscribed", 1);
+                return Map.of(
+                    "ok", true,
+                    "provider", "GEMINI",
+                    "transcript", transcript,
+                    "suggestedCategory", fallbackService.classify(transcript)
+                );
+            } catch (Exception ex) {
+                log.warn("Gemini audio transcription fallback failed: {}", ex.getMessage());
+            }
+        }
+
+        return Map.of(
+            "ok", true,
+            "provider", "OFFLINE_FALLBACK",
+            "transcript", "",
+            "note", "Audio transcription requires GEMINI_API_KEY or OPENAI_API_KEY on backend. Original .m4a audio remains playable locally and preserved on S3.",
+            "bytesReceived", audioBytes.length
+        );
+    }
+
     public Map<String, Object> capabilities() {
         return Map.of(
             "ok", true,

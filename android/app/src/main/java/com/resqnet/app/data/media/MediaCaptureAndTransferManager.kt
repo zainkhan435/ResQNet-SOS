@@ -283,6 +283,50 @@ class MediaCaptureAndTransferManager(context: Context) {
         )
     }
 
+    fun missingChunkIndices(header: MediaTransferEntity): List<Int> {
+        val have = header.receivedChunksCsv
+            .split(",")
+            .mapNotNull { it.trim().toIntOrNull() }
+            .toSet()
+        return (0 until header.totalChunks).filter { it !in have }
+    }
+
+    fun buildMissingChunkFrames(
+        header: MediaTransferEntity,
+        missingIndices: List<Int>,
+        originDeviceId: String,
+        displayName: String,
+        ttl: Int = ProtocolConstants.DEFAULT_TTL
+    ): List<ProtocolMessage> {
+        val file = File(header.localPath)
+        if (!file.exists()) return emptyList()
+        val bytes = file.readBytes()
+        val chunkSize = header.chunkSize.coerceAtLeast(1024)
+        val targets = if (missingIndices.isEmpty()) {
+            (0 until header.totalChunks).toList()
+        } else {
+            missingIndices.filter { it in 0 until header.totalChunks }
+        }
+        return targets.mapNotNull { idx ->
+            val start = idx * chunkSize
+            if (start >= bytes.size) return@mapNotNull null
+            val end = minOf(bytes.size, start + chunkSize)
+            val slice = bytes.copyOfRange(start, end)
+            ProtocolMessage(
+                id = "mc-${header.mediaId}-$idx",
+                type = MessageType.MEDIA_CHUNK.name,
+                origin = originDeviceId,
+                name = displayName,
+                ttl = ttl,
+                ref = header.parentMessageId,
+                mediaId = header.mediaId,
+                chunkIndex = idx,
+                totalChunks = header.totalChunks,
+                chunkDataB64 = Base64.encodeToString(slice, Base64.NO_WRAP)
+            )
+        }
+    }
+
     companion object {
         // 24 KB raw -> ~32 KB Base64 -> well within 64 KB NDJSON line cap
         const val CHUNK_SIZE_BYTES = 24 * 1024

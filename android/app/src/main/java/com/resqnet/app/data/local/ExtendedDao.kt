@@ -21,6 +21,9 @@ interface ExtendedDao {
     @Query("SELECT * FROM chat_messages WHERE channelType = 'CHECKIN' ORDER BY sentAtMs DESC LIMIT 50")
     fun observeSafeCheckIns(): Flow<List<ChatMessageEntity>>
 
+    @Query("SELECT * FROM chat_messages ORDER BY sentAtMs DESC LIMIT 200")
+    fun observeAllMessages(): Flow<List<ChatMessageEntity>>
+
     @Query("SELECT * FROM chat_messages WHERE isMine = 1 AND deliveryStatus = 'QUEUED' ORDER BY sentAtMs ASC")
     suspend fun getPendingOutboundChats(): List<ChatMessageEntity>
 
@@ -52,6 +55,9 @@ interface ExtendedDao {
 
     @Query("SELECT * FROM media_transfers WHERE status IN ('PENDING', 'TRANSFERRING') ORDER BY updatedAtMs ASC")
     suspend fun getPendingMediaTransfers(): List<MediaTransferEntity>
+
+    @Query("SELECT * FROM media_transfers ORDER BY updatedAtMs DESC LIMIT 100")
+    fun observeAllMediaTransfers(): Flow<List<MediaTransferEntity>>
 
     // Disaster Mode Device Heartbeats & Missing Device Radar
     @Insert(onConflict = OnConflictStrategy.REPLACE)

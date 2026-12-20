@@ -62,7 +62,7 @@ class _ResQNetFlutterAppState extends State<ResQNetFlutterApp> {
         final pages = [
           _HomeTab(snapshot: snap, bridge: _bridge),
           ChatHubScreen(snapshot: snap, bridge: _bridge),
-          DisasterMapScreen(snapshot: snap),
+          DisasterMapScreen(snapshot: snap, bridge: _bridge),
           _TriageTab(snapshot: snap, bridge: _bridge),
           _ProfileAndAiTab(snapshot: snap, bridge: _bridge),
         ];
@@ -190,6 +190,64 @@ class _HomeTab extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 16),
+        if (snapshot.heartbeats.any((h) => h.reachabilityStatus == 'MISSING_ALERT')) ...[
+          Card(
+            color: const Color(0xFFFEF2F2),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.person_search, color: Color(0xFFDC2626)),
+                      SizedBox(width: 6),
+                      Text(
+                        'Missing Device Alerts (Last Known)',
+                        style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF991B1B)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  ...snapshot.heartbeats
+                      .where((h) => h.reachabilityStatus == 'MISSING_ALERT')
+                      .take(3)
+                      .map((h) => Text(
+                            '${h.displayName} • Battery ${h.batteryPercent ?? '?'}% • '
+                            '${h.lastLat != null ? '${h.lastLat!.toStringAsFixed(5)}, ${h.lastLng!.toStringAsFixed(5)}' : 'Location unavailable'}',
+                            style: const TextStyle(fontSize: 12, color: Color(0xFF7F1D1D)),
+                          )),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+        if (snapshot.safeCheckIns.isNotEmpty) ...[
+          Card(
+            color: const Color(0xFFECFDF5),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Recent Safe Check-ins (${snapshot.safeCheckIns.length})',
+                    style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF065F46)),
+                  ),
+                  const SizedBox(height: 4),
+                  ...snapshot.safeCheckIns.take(2).map(
+                        (c) => Text(
+                          '${c.senderName}: ${c.textBody ?? "I AM SAFE"} (${c.deliveryStatus})',
+                          style: const TextStyle(fontSize: 12, color: Color(0xFF047857)),
+                        ),
+                      ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -250,6 +308,7 @@ class _SosComposerSheetState extends State<_SosComposerSheet> {
   bool _recording = false;
   String? _voicePath;
   int _voiceSec = 0;
+  String? _photoUri;
   final _descCtrl = TextEditingController();
 
   @override
@@ -323,7 +382,9 @@ class _SosComposerSheetState extends State<_SosComposerSheet> {
               title: const Text('Attach Offline GNSS / GPS'),
               contentPadding: EdgeInsets.zero,
             ),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
               children: [
                 FilledButton.tonalIcon(
                   onPressed: () async {
@@ -344,7 +405,27 @@ class _SosComposerSheetState extends State<_SosComposerSheet> {
                   icon: Icon(_recording ? Icons.stop : Icons.mic),
                   label: Text(_recording
                       ? 'Stop Recording'
-                      : (_voicePath == null ? 'Attach Voice Note' : 'Voice ${_voiceSec}s Ready')),
+                      : (_voicePath == null ? 'Voice Note' : 'Voice ${_voiceSec}s')),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: () async {
+                    final r = await widget.bridge.capturePhoto();
+                    if (r['ok'] == true && mounted) {
+                      setState(() => _photoUri = r['path']?.toString());
+                    }
+                  },
+                  icon: const Icon(Icons.photo_camera),
+                  label: Text(_photoUri == null ? 'Camera' : 'Photo Ready'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final r = await widget.bridge.pickPhoto();
+                    if (r['ok'] == true && mounted) {
+                      setState(() => _photoUri = r['path']?.toString());
+                    }
+                  },
+                  icon: const Icon(Icons.photo_library),
+                  label: const Text('Gallery'),
                 ),
               ],
             ),
@@ -361,6 +442,7 @@ class _SosComposerSheetState extends State<_SosComposerSheet> {
                   includeLocation: _includeLoc,
                   voicePath: _voicePath,
                   voiceDurationSec: _voiceSec,
+                  photoUri: _photoUri,
                 );
                 if (context.mounted) Navigator.pop(context);
               },
@@ -486,7 +568,37 @@ class _ProfileAndAiTabState extends State<_ProfileAndAiTab> {
   final _bloodCtrl = TextEditingController();
   final _medCtrl = TextEditingController();
   final _contactCtrl = TextEditingController();
+  final _springUrlCtrl = TextEditingController();
   bool _cardConsent = false;
+  bool _cardHydrated = false;
+  bool _springHydrated = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _hydrateEmergencyCard();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ProfileAndAiTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _hydrateEmergencyCard();
+  }
+
+  void _hydrateEmergencyCard() {
+    final card = widget.snapshot.emergencyCard;
+    if (card != null && !_cardHydrated) {
+      _bloodCtrl.text = card.bloodGroup;
+      _medCtrl.text = card.medicalConditions;
+      _contactCtrl.text = card.emergencyContact;
+      _cardConsent = card.shareConsent;
+      _cardHydrated = true;
+    }
+    if (!_springHydrated && widget.snapshot.springBootApiUrl.isNotEmpty) {
+      _springUrlCtrl.text = widget.snapshot.springBootApiUrl;
+      _springHydrated = true;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -635,6 +747,36 @@ class _ProfileAndAiTabState extends State<_ProfileAndAiTab> {
                 title: const Text('Dark Theme'),
                 value: snap.darkThemeEnabled,
                 onChanged: widget.bridge.setDarkTheme,
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _springUrlCtrl,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                          labelText: 'Spring Boot Backend URL (optional)',
+                          hintText: 'https://your-backend.example/v1',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      onPressed: () async {
+                        await widget.bridge.setSpringBootApiUrl(_springUrlCtrl.text.trim());
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Spring Boot URL saved (API keys remain backend-only).')),
+                          );
+                        }
+                      },
+                      child: const Text('Save'),
+                    ),
+                  ],
+                ),
               ),
               ListTile(
                 title: const Text('Sync Pending Reports to AWS / Spring Boot'),

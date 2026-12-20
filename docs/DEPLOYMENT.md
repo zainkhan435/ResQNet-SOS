@@ -98,6 +98,58 @@ To delete every AWS resource created by ResQNet and guarantee zero ongoing charg
 sam delete --stack-name resqnet-cloud --no-prompts
 ```
 
+---
+
+## 8. Java Spring Boot Backend — Production ECS Fargate Hosting (`cloud/backend-java-ecs.yaml`)
+
+> **Important:** The ECS Fargate stack is **NOT deployed automatically** because it creates always-on billable resources. Deploy only after reviewing the estimated monthly costs below. Your existing serverless `resqnet-cloud` stack (API Gateway, Lambda, DynamoDB, S3, Cognito, SNS, CloudWatch) remains completely preserved.
+
+### Estimated Monthly Cost (ap-south-1, 1 Task, 0.5 vCPU / 1 GB RAM)
+
+| Resource | Est. Monthly Cost |
+|---|---|
+| **AWS Fargate** (0.5 vCPU, 1 GB RAM, 730 hrs) | ~$18.00 – $22.00 |
+| **Application Load Balancer** (HTTP/HTTPS) | ~$16.00 – $19.00 |
+| **CloudWatch Logs & Container Insights** (14-day retention) | ~$1.00 – $3.00 |
+| **AWS Secrets Manager** (1 JSON secret) | ~$0.40 |
+| **ECR Container Registry** (1 image) | ~$0.10 – $0.30 |
+| **Total Estimated Baseline** | **~$35.50 – $44.70/month** *(scale `DesiredCount=0` to pause Fargate compute; delete stack to stop ALB charges)* |
+
+### Deployment Commands
+
+```powershell
+# 1. Build backend JAR + Docker image
+cd backend-java
+mvn package -DskipTests
+docker build -t resqnet-backend:2.0.0 .
+
+# 2. Push to ECR (replace <account> with your AWS account ID)
+aws ecr create-repository --repository-name resqnet-backend --region ap-south-1
+aws ecr get-login-password --region ap-south-1 | docker login --username AWS --password-stdin <account>.dkr.ecr.ap-south-1.amazonaws.com
+docker tag resqnet-backend:2.0.0 <account>.dkr.ecr.ap-south-1.amazonaws.com/resqnet-backend:2.0.0
+docker push <account>.dkr.ecr.ap-south-1.amazonaws.com/resqnet-backend:2.0.0
+
+# 3. Store AI & API keys in AWS Secrets Manager (never in Android/Flutter!)
+aws secretsmanager create-secret --name resqnet/backend-secrets --region ap-south-1 `
+  --secret-string '{"GEMINI_API_KEY":"...","OPENAI_API_KEY":"...","RESQNET_API_KEY":"..."}'
+
+# 4. Deploy ECS Fargate CloudFormation stack (pass AcmCertificateArn for HTTPS :443)
+aws cloudformation deploy `
+  --template-file ../cloud/backend-java-ecs.yaml `
+  --stack-name resqnet-backend-ecs `
+  --capabilities CAPABILITY_IAM `
+  --parameter-overrides ContainerImageUri=<account>.dkr.ecr.ap-south-1.amazonaws.com/resqnet-backend:2.0.0 VpcId=<vpc-id> PublicSubnets=<subnet-a>,<subnet-b> AcmCertificateArn=<acm-arn>
+```
+
+### Teardown Commands
+
+```powershell
+aws cloudformation delete-stack --stack-name resqnet-backend-ecs --region ap-south-1
+aws secretsmanager delete-secret --secret-id resqnet/backend-secrets --force-delete-without-recovery --region ap-south-1
+aws ecr delete-repository --repository-name resqnet-backend --force --region ap-south-1
+```
+
+
 Confirm stack removal:
 ```powershell
 aws cloudformation describe-stacks --stack-name resqnet-cloud
