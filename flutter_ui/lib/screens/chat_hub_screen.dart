@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../native_bridge.dart';
 import '../theme/resqnet_theme.dart';
+import '../widgets/interactions.dart';
 import '../widgets/motion.dart';
+import '../widgets/navigation_chrome.dart';
 
 class ChatHubScreen extends StatefulWidget {
   final NativeSnapshot snapshot;
@@ -48,6 +50,9 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
   final Map<String, String> _transcriptsByMsgId = {};
   final Set<String> _transcribingIds = {};
   String? _lastMarkedConvId;
+  int _sendErrorTick = 0;
+  bool _showSearch = false;
+  final TextEditingController _searchCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -80,6 +85,7 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
     _peerCtrl.dispose();
     _groupCtrl.dispose();
     _msgCtrl.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -99,8 +105,13 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
   List<NativeChatMessage> _filteredMessages(NativeSnapshot snap) {
     final peerFilter = _peerCtrl.text.trim().toLowerCase();
     final activeGroupId = _activeGroupId();
+    final query = _searchCtrl.text.trim().toLowerCase();
     return snap.chatMessages.where((m) {
       if (m.channelType == 'CHECKIN') return false;
+      if (query.isNotEmpty) {
+        final hay = '${m.senderName} ${m.textBody ?? ''} ${m.contentType}'.toLowerCase();
+        if (!hay.contains(query)) return false;
+      }
       if (_segment == 2) {
         return m.channelType == 'GROUP' &&
             (activeGroupId == 'grp-' || (m.groupId ?? '') == activeGroupId || m.conversationId == activeGroupId);
@@ -250,6 +261,7 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
     final txt = _msgCtrl.text.trim();
     if (_segment == 1) {
       if (txt.isEmpty) {
+        setState(() => _sendErrorTick++);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Enter an emergency text for Wi-Fi Direct TCP transfer.')),
         );
@@ -271,7 +283,10 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
       return;
     }
 
-    if (txt.isEmpty && _attachedVoicePath == null && _attachedPhotoPath == null && !shareLoc) return;
+    if (txt.isEmpty && _attachedVoicePath == null && _attachedPhotoPath == null && !shareLoc) {
+      setState(() => _sendErrorTick++);
+      return;
+    }
     final resolvedText = txt.isEmpty
         ? (shareLoc
             ? 'Shared GPS coordinates'
@@ -409,15 +424,10 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
         ),
         actions: [
           if (pin != null) ...[
-            TextButton(
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: pin.safetyNumber));
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('12-digit Safety Number copied.')),
-                );
-              },
-              child: const Text('Copy'),
+            CopyFeedbackButton(
+              value: pin.safetyNumber,
+              label: 'Copy Safety #',
+              snackbarMessage: '12-digit Safety Number copied.',
             ),
             TextButton(
               onPressed: () async {
@@ -446,8 +456,10 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
     final persistedMessages = _filteredMessages(snap);
     final transferByParent = {for (final t in snap.mediaTransfers) t.parentMessageId: t};
 
-    return Column(
-      children: [
+    return SafeArea(
+      bottom: false,
+      child: Column(
+        children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(ResQNetSpacing.base, ResQNetSpacing.md, ResQNetSpacing.base, 8),
           child: Column(
@@ -470,6 +482,12 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
                       ],
                     ),
                   ),
+                  IconButton.filledTonal(
+                    tooltip: 'Search messages',
+                    onPressed: () => setState(() => _showSearch = !_showSearch),
+                    icon: Icon(_showSearch ? Icons.close_rounded : Icons.search_rounded, size: 19),
+                  ),
+                  const SizedBox(width: 6),
                   FilledButton.tonalIcon(
                     onPressed: widget.bridge.discoverPeers,
                     icon: const Icon(Icons.radar_rounded, size: 17),
@@ -636,27 +654,62 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
                   itemCount: persistedMessages.length,
                   itemBuilder: (ctx, idx) {
                     final m = persistedMessages[idx];
-                    return _MessageBubble(
-                      message: m,
-                      transfer: transferByParent[m.messageId],
-                      isPlaying: _playingPath == m.mediaLocalPath && _audioPlaying,
-                      isPaused: _playingPath == m.mediaLocalPath && _audioPaused,
-                      playbackProgress: _playingPath == m.mediaLocalPath ? _audioProgress : 0.0,
-                      transcript: _transcriptsByMsgId[m.messageId],
-                      transcribing: _transcribingIds.contains(m.messageId),
-                      onTogglePlay: m.mediaLocalPath != null ? () => _toggleVoicePlayback(m.mediaLocalPath!) : null,
-                      onTranscribe: (m.mediaLocalPath != null && m.contentType == 'VOICE')
-                          ? () => _transcribeAudio(m)
-                          : null,
-                      onOpenPhoto: (m.mediaLocalPath != null && m.contentType == 'IMAGE')
-                          ? () => _showPhotoLightbox(context, m.mediaLocalPath!, m.senderName)
-                          : null,
-                      onRetry: () {
-                        widget.bridge.refreshPresenceNow();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Retrying queued offline delivery...')),
-                        );
-                      },
+                    final txtToCopy = (m.textBody ?? '').isNotEmpty
+                        ? m.textBody!
+                        : (m.latitude != null ? '${m.latitude}, ${m.longitude}' : m.contentType);
+                    return LongPressActionMenu(
+                      title: m.isMine ? 'Your message' : m.senderName,
+                      actions: [
+                        LongPressShortcutAction(
+                          icon: Icons.copy_rounded,
+                          label: 'Copy message text',
+                          onTap: () {
+                            Clipboard.setData(ClipboardData(text: txtToCopy));
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Copied to clipboard.')),
+                            );
+                          },
+                        ),
+                        if (m.mediaLocalPath != null && m.contentType == 'VOICE')
+                          LongPressShortcutAction(
+                            icon: Icons.auto_awesome_rounded,
+                            label: 'Transcribe voice note with AI',
+                            onTap: () => _transcribeAudio(m),
+                          ),
+                        if (m.isMine && (m.deliveryStatus == 'QUEUED' || m.deliveryStatus == 'FAILED'))
+                          LongPressShortcutAction(
+                            icon: Icons.refresh_rounded,
+                            label: 'Retry offline delivery',
+                            onTap: () {
+                              widget.bridge.refreshPresenceNow();
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Retrying queued offline delivery...')),
+                              );
+                            },
+                          ),
+                      ],
+                      child: _MessageBubble(
+                        message: m,
+                        transfer: transferByParent[m.messageId],
+                        isPlaying: _playingPath == m.mediaLocalPath && _audioPlaying,
+                        isPaused: _playingPath == m.mediaLocalPath && _audioPaused,
+                        playbackProgress: _playingPath == m.mediaLocalPath ? _audioProgress : 0.0,
+                        transcript: _transcriptsByMsgId[m.messageId],
+                        transcribing: _transcribingIds.contains(m.messageId),
+                        onTogglePlay: m.mediaLocalPath != null ? () => _toggleVoicePlayback(m.mediaLocalPath!) : null,
+                        onTranscribe: (m.mediaLocalPath != null && m.contentType == 'VOICE')
+                            ? () => _transcribeAudio(m)
+                            : null,
+                        onOpenPhoto: (m.mediaLocalPath != null && m.contentType == 'IMAGE')
+                            ? () => _showPhotoLightbox(context, m.mediaLocalPath!, m.senderName)
+                            : null,
+                        onRetry: () {
+                          widget.bridge.refreshPresenceNow();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Retrying queued offline delivery...')),
+                          );
+                        },
+                      ),
                     );
                   },
                 ),
@@ -706,63 +759,97 @@ class _ChatHubScreenState extends State<ChatHubScreen> {
               ],
             ),
           ),
-        Container(
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
-          decoration: BoxDecoration(
-            color: dark ? ResQNetColors.darkSurface : ResQNetColors.lightSurface,
-            border: Border(top: BorderSide(color: border)),
+        if (_showSearch)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+            child: BottomSearchPill(
+              controller: _searchCtrl,
+              hintText: 'Search messages...',
+              onChanged: (_) => setState(() {}),
+              onClear: () => setState(() => _showSearch = false),
+            ),
           ),
-          child: Row(
-            children: [
-              if (_segment != 1) ...[
-                IconButton(
-                  onPressed: _toggleRecordVoice,
-                  icon: Icon(_isRecordingVoice ? Icons.stop_circle_rounded : Icons.mic_none_rounded),
-                  color: _isRecordingVoice ? ResQNetColors.emergencyRed : textSecondary,
-                  tooltip: 'Record voice note',
-                ),
-                IconButton(
-                  onPressed: () => _attachPhoto(fromCamera: true),
-                  icon: const Icon(Icons.photo_camera_outlined),
-                  color: textSecondary,
-                  tooltip: 'Camera photo',
-                ),
-                IconButton(
-                  onPressed: () => _attachPhoto(fromCamera: false),
-                  icon: const Icon(Icons.photo_library_outlined),
-                  color: textSecondary,
-                  tooltip: 'Gallery photo',
-                ),
-                IconButton(
-                  onPressed: () => _sendMessage(shareLoc: true),
-                  icon: const Icon(Icons.my_location_rounded),
-                  color: textSecondary,
-                  tooltip: 'Share GPS location',
-                ),
-              ],
-              Expanded(
-                child: TextField(
-                  controller: _msgCtrl,
-                  minLines: 1,
-                  maxLines: 3,
-                  decoration: InputDecoration(
-                    hintText: _segment == 1 ? 'Urgent Wi-Fi Direct TCP message...' : 'Message...',
-                  ),
+        // Bottom composer sits cleanly above the FloatingPillNavBar (76px clearance)
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 6, 10, 82),
+            child: ShakeOnError(
+              errorCount: _sendErrorTick,
+              child: LiquidGlassSurface(
+                borderRadius: BorderRadius.circular(28),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                child: Row(
+                  children: [
+                    if (_segment != 1)
+                      _isRecordingVoice
+                          ? IconButton(
+                              onPressed: _toggleRecordVoice,
+                              icon: const Icon(Icons.stop_circle_rounded),
+                              color: ResQNetColors.emergencyRed,
+                              tooltip: 'Stop recording',
+                            )
+                          : ExpandablePlusMenu(
+                              accentColor: ResQNetColors.cobalt,
+                              items: [
+                                PlusMenuItem(
+                                  icon: Icons.mic_none_rounded,
+                                  label: 'Record Voice Note',
+                                  color: ResQNetColors.emergencyRed,
+                                  onTap: _toggleRecordVoice,
+                                ),
+                                PlusMenuItem(
+                                  icon: Icons.photo_camera_outlined,
+                                  label: 'Capture Photo',
+                                  color: ResQNetColors.cobalt,
+                                  onTap: () => _attachPhoto(fromCamera: true),
+                                ),
+                                PlusMenuItem(
+                                  icon: Icons.photo_library_outlined,
+                                  label: 'Choose from Gallery',
+                                  color: ResQNetColors.indigo,
+                                  onTap: () => _attachPhoto(fromCamera: false),
+                                ),
+                                PlusMenuItem(
+                                  icon: Icons.my_location_rounded,
+                                  label: 'Share GPS Location',
+                                  color: ResQNetColors.safeGreen,
+                                  onTap: () => _sendMessage(shareLoc: true),
+                                ),
+                              ],
+                            ),
+                    Expanded(
+                      child: TextField(
+                        controller: _msgCtrl,
+                        minLines: 1,
+                        maxLines: 3,
+                        decoration: InputDecoration(
+                          filled: false,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          hintText: _segment == 1 ? 'Urgent Wi-Fi Direct TCP message...' : 'Message...',
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton.filled(
+                      style: IconButton.styleFrom(
+                        backgroundColor: _segment == 1 ? ResQNetColors.directAmber : ResQNetColors.cobalt,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: _sendMessage,
+                      icon: const Icon(Icons.arrow_upward_rounded, size: 20),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 6),
-              IconButton.filled(
-                style: IconButton.styleFrom(
-                  backgroundColor: _segment == 1 ? ResQNetColors.directAmber : ResQNetColors.cobalt,
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: _sendMessage,
-                icon: const Icon(Icons.arrow_upward_rounded),
-              ),
-            ],
+            ),
           ),
         ),
       ],
+      ),
     );
   }
 }

@@ -1,10 +1,11 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../l10n.dart';
 import '../native_bridge.dart';
 import '../theme/resqnet_theme.dart';
+import '../widgets/interactions.dart';
 import '../widgets/motion.dart';
+import '../widgets/navigation_chrome.dart';
 
 class ProfileScreen extends StatefulWidget {
   final NativeSnapshot snapshot;
@@ -143,22 +144,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     final hasAvatarFile = snap.profilePhotoPath.isNotEmpty && File(snap.profilePhotoPath).existsSync();
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(
-        ResQNetSpacing.base,
-        ResQNetSpacing.md,
-        ResQNetSpacing.base,
-        104,
-      ),
-      children: [
-        Text('Profile & Triage',
-            style: Theme.of(context).textTheme.headlineMedium?.copyWith(color: textPrimary)),
-        const SizedBox(height: 2),
-        Text(
-          'Identity, incident resolution, security keys, and diagnostics',
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: textSecondary),
+    return CustomScrollView(
+      slivers: [
+        ResQNetSliverHeader(
+          title: 'Profile & Triage',
+          subtitle: 'Identity, incident resolution, security keys, and diagnostics',
+          expandedHeight: 102,
         ),
-        const SizedBox(height: ResQNetSpacing.base),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(
+            ResQNetSpacing.base,
+            ResQNetSpacing.sm,
+            ResQNetSpacing.base,
+            124,
+          ),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
 
         // Profile Identity Card
         PremiumSurfaceCard(
@@ -552,15 +553,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        IconButton(
-                          tooltip: 'Copy Safety Number',
-                          icon: const Icon(Icons.copy_rounded, size: 18),
-                          onPressed: () {
-                            Clipboard.setData(ClipboardData(text: p.safetyNumber));
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('Copied Safety # ${p.safetyNumber}')),
-                            );
-                          },
+                        CopyFeedbackButton(
+                          value: p.safetyNumber,
+                          label: 'Copy Safety Number',
+                          iconOnly: true,
+                          snackbarMessage: 'Copied Safety # ${p.safetyNumber}',
                         ),
                         IconButton(
                           tooltip: 'Clear Peer Pin',
@@ -589,28 +586,48 @@ class _ProfileScreenState extends State<ProfileScreen> {
               TextField(controller: _medCtrl, decoration: const InputDecoration(labelText: 'Medical Notes / Allergies')),
               const SizedBox(height: 8),
               TextField(controller: _contactCtrl, decoration: const InputDecoration(labelText: 'Emergency Contact')),
-              SwitchListTile(
-                value: _cardConsent,
-                onChanged: (v) => setState(() => _cardConsent = v),
-                title: const Text('Consent to share with responders (never sent in BLE beacons)'),
-                contentPadding: EdgeInsets.zero,
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Consent to share with responders (never sent in BLE beacons)',
+                        style: TextStyle(fontSize: 13.5),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    BouncySwitch(
+                      value: _cardConsent,
+                      onChanged: (v) => setState(() => _cardConsent = v),
+                    ),
+                  ],
+                ),
               ),
-              FilledButton.tonal(
-                onPressed: () async {
-                  await widget.bridge.saveEmergencyCard(
-                    bloodGroup: _bloodCtrl.text,
-                    medicalConditions: _medCtrl.text,
-                    emergencyContact: _contactCtrl.text,
-                    specialAssistance: '',
-                    preferredLanguage: lang,
-                    shareConsent: _cardConsent,
-                  );
-                  if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Emergency Card saved locally.')),
-                  );
-                },
-                child: const Text('Save Emergency Card'),
+              SizedBox(
+                width: 196,
+                child: SpinnerToCheckButton(
+                  label: 'Save Emergency Card',
+                  successLabel: 'Saved Locally',
+                  tonal: true,
+                  compact: true,
+                  onPressed: () async {
+                    await widget.bridge.saveEmergencyCard(
+                      bloodGroup: _bloodCtrl.text,
+                      medicalConditions: _medCtrl.text,
+                      emergencyContact: _contactCtrl.text,
+                      specialAssistance: '',
+                      preferredLanguage: lang,
+                      shareConsent: _cardConsent,
+                    );
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Emergency Card saved locally.')),
+                      );
+                    }
+                    return true;
+                  },
+                ),
               ),
             ],
           ),
@@ -625,28 +642,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
               Text('Settings & Diagnostics',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(color: textPrimary)),
               const SizedBox(height: 4),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Dark Theme'),
+              _BouncySettingRow(
+                title: 'Dark Theme',
                 value: snap.darkThemeEnabled,
                 onChanged: widget.bridge.setDarkTheme,
+                activeColor: Theme.of(context).colorScheme.primary,
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Multi-Hop Relay Forwarding'),
-                subtitle: const Text('TTL 4 (max 6), 24h expiry, deduplicated'),
+              _BouncySettingRow(
+                title: 'Multi-Hop Relay Forwarding',
+                subtitle: 'TTL 4 (max 6), 24h expiry, deduplicated',
                 value: snap.autoForwardEnabled,
                 onChanged: (v) => _saveProfileSettings(autoForward: v),
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Automatic AWS Cloud Sync'),
+              _BouncySettingRow(
+                title: 'Automatic AWS Cloud Sync',
                 value: snap.autoCloudSyncEnabled,
                 onChanged: (v) => _saveProfileSettings(autoCloudSync: v),
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Emergency Sound & Notifications'),
+              _BouncySettingRow(
+                title: 'Emergency Sound & Notifications',
                 value: snap.notificationsEnabled,
                 onChanged: (v) => _saveProfileSettings(notificationsEnabled: v),
               ),
@@ -676,15 +690,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  FilledButton.tonal(
-                    onPressed: () async {
-                      await widget.bridge.setSpringBootApiUrl(_springUrlCtrl.text.trim());
-                      if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Backend URL saved (API keys remain server-side only).')),
-                      );
-                    },
-                    child: const Text('Save'),
+                  SizedBox(
+                    width: 82,
+                    child: SpinnerToCheckButton(
+                      label: 'Save',
+                      successLabel: 'Saved',
+                      tonal: true,
+                      compact: true,
+                      onPressed: () async {
+                        await widget.bridge.setSpringBootApiUrl(_springUrlCtrl.text.trim());
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Backend URL saved (API keys remain server-side only).')),
+                          );
+                        }
+                        return true;
+                      },
+                    ),
                   ),
                 ],
               ),
@@ -693,9 +715,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Cloud Sync Status'),
                 subtitle: Text(snap.isSyncingNow ? 'Synchronizing with cloud...' : snap.lastSyncSummary),
-                trailing: FilledButton.tonal(
-                  onPressed: snap.isSyncingNow ? null : widget.bridge.syncCloudNow,
-                  child: const Text('Sync Now'),
+                trailing: SizedBox(
+                  width: 104,
+                  child: SpinnerToCheckButton(
+                    label: 'Sync Now',
+                    successLabel: 'Queued',
+                    tonal: true,
+                    compact: true,
+                    disabledReason: 'Cloud synchronization is already running.',
+                    onPressed: snap.isSyncingNow
+                        ? null
+                        : () async {
+                            await widget.bridge.syncCloudNow();
+                            return true;
+                          },
+                  ),
                 ),
               ),
               const Divider(height: 20),
@@ -724,7 +758,53 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ],
           ),
         ),
+            ]),
+          ),
+        ),
       ],
+    );
+  }
+}
+
+class _BouncySettingRow extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+  final Color? activeColor;
+
+  const _BouncySettingRow({
+    required this.title,
+    this.subtitle,
+    required this.value,
+    required this.onChanged,
+    this.activeColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500)),
+                if (subtitle != null)
+                  Text(subtitle!, style: Theme.of(context).textTheme.bodySmall),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          BouncySwitch(
+            value: value,
+            onChanged: onChanged,
+            activeColor: activeColor,
+          ),
+        ],
+      ),
     );
   }
 }

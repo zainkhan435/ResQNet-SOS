@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../native_bridge.dart';
 import '../theme/resqnet_theme.dart';
+import '../widgets/interactions.dart';
 import '../widgets/motion.dart';
 
 class AiAssistantSheet extends StatefulWidget {
@@ -18,6 +19,7 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
   final List<_AiTurn> _turns = [];
   bool _loading = false;
   String _task = 'ASSIST';
+  int _errorTick = 0;
 
   static const _suggestions = [
     'How do I send an SOS?',
@@ -37,7 +39,11 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
 
   Future<void> _sendQuery([String? preset]) async {
     final q = (preset ?? _inputCtrl.text).trim();
-    if (q.isEmpty || _loading) return;
+    if (_loading) return;
+    if (q.isEmpty) {
+      setState(() => _errorTick++);
+      return;
+    }
     if (preset == null) _inputCtrl.clear();
 
     setState(() {
@@ -99,7 +105,11 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
     final snap = widget.snapshot;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     return Container(
-      height: MediaQuery.of(context).size.height * 0.84,
+      height: MediaQuery.of(context).size.height * 0.88,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        borderRadius: BorderRadius.circular(28),
+      ),
       padding: EdgeInsets.fromLTRB(16, 12, 16, bottomInset + 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -124,7 +134,7 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
                   color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Icon(Icons.auto_awesome, color: Theme.of(context).colorScheme.primary, size: 20),
+                child: Icon(Icons.auto_awesome_rounded, color: Theme.of(context).colorScheme.primary, size: 20),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -152,6 +162,11 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
                 onChanged: (v) {
                   if (v != null) setState(() => _task = v);
                 },
+              ),
+              IconButton(
+                tooltip: 'Close',
+                icon: const Icon(Icons.close_rounded),
+                onPressed: () => Navigator.of(context).maybePop(),
               ),
             ],
           ),
@@ -204,13 +219,24 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
                               ),
                               if (t.source != null) ...[
                                 const SizedBox(height: 5),
-                                Text(
-                                  t.source!,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: Theme.of(context).colorScheme.primary,
-                                  ),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        t.source!,
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: Theme.of(context).colorScheme.primary,
+                                        ),
+                                      ),
+                                    ),
+                                    CopyFeedbackButton(
+                                      value: t.text,
+                                      label: 'Copy answer',
+                                      iconOnly: true,
+                                    ),
+                                  ],
                                 ),
                               ],
                             ],
@@ -225,24 +251,35 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
             const LinearProgressIndicator(),
           ],
           const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _inputCtrl,
-                  onSubmitted: (_) => _sendQuery(),
-                  decoration: const InputDecoration(
-                    hintText: 'Ask emergency guidance or app help...',
-                    isDense: true,
+          ShakeOnError(
+            errorCount: _errorTick,
+            child: LiquidGlassSurface(
+              borderRadius: BorderRadius.circular(26),
+              padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _inputCtrl,
+                      onSubmitted: (_) => _sendQuery(),
+                      decoration: const InputDecoration(
+                        filled: false,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        hintText: 'Ask emergency guidance or app help...',
+                        isDense: true,
+                      ),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 6),
+                  IconButton.filled(
+                    onPressed: _loading ? null : () => _sendQuery(),
+                    icon: const Icon(Icons.arrow_upward_rounded, size: 19),
+                  ),
+                ],
               ),
-              const SizedBox(width: 8),
-              FilledButton(
-                onPressed: _loading ? null : () => _sendQuery(),
-                child: const Icon(Icons.arrow_upward, size: 18),
-              ),
-            ],
+            ),
           ),
         ],
       ),

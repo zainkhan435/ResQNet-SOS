@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import '../native_bridge.dart';
 import '../theme/resqnet_theme.dart';
+import '../widgets/interactions.dart';
 import '../widgets/motion.dart';
 
 class OnboardingFlowScreen extends StatefulWidget {
@@ -32,6 +33,7 @@ class _OnboardingFlowScreenState extends State<OnboardingFlowScreen> {
   bool _isSignUpMode = false;
   bool _needsConfirmCode = false;
   bool _busy = false;
+  int _authErrorTick = 0;
 
   @override
   void initState() {
@@ -83,6 +85,7 @@ class _OnboardingFlowScreenState extends State<OnboardingFlowScreen> {
     final email = _emailCtrl.text.trim();
     final pass = _passCtrl.text;
     if (email.isEmpty || pass.length < 6) {
+      setState(() => _authErrorTick++);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Enter a valid email and password (min 6 characters).')),
       );
@@ -426,24 +429,31 @@ class _OnboardingFlowScreenState extends State<OnboardingFlowScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              TextField(
-                controller: _emailCtrl,
-                keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(labelText: 'Email Address'),
-              ),
-              const SizedBox(height: 10),
-              if (!_needsConfirmCode)
-                TextField(
-                  controller: _passCtrl,
-                  obscureText: true,
-                  decoration: const InputDecoration(labelText: 'Password'),
-                )
-              else
-                TextField(
-                  controller: _codeCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: '6-digit Verification Code'),
+              ShakeOnError(
+                errorCount: _authErrorTick,
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: _emailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(labelText: 'Email Address'),
+                    ),
+                    const SizedBox(height: 10),
+                    if (!_needsConfirmCode)
+                      TextField(
+                        controller: _passCtrl,
+                        obscureText: true,
+                        decoration: const InputDecoration(labelText: 'Password'),
+                      )
+                    else
+                      TextField(
+                        controller: _codeCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: '6-digit Verification Code'),
+                      ),
+                  ],
                 ),
+              ),
               if (snap.authStatusMessage != null && snap.authStatusMessage!.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Text(

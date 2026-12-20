@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../native_bridge.dart';
 import '../theme/resqnet_theme.dart';
+import '../widgets/interactions.dart';
 import '../widgets/motion.dart';
+import '../widgets/navigation_chrome.dart';
 
 class NearbyScreen extends StatefulWidget {
   final NativeSnapshot snapshot;
@@ -22,12 +24,14 @@ class NearbyScreen extends StatefulWidget {
 class _NearbyScreenState extends State<NearbyScreen> {
   int _segment = 0; // 0 = Nearby People, 1 = Community Network
   final TextEditingController _communityNoteCtrl = TextEditingController();
-  bool _sendingCommunity = false;
-  bool _refreshingPresence = false;
+  final TextEditingController _searchCtrl = TextEditingController();
+  int _communityErrorTick = 0;
+  bool _safePopped = false;
 
   @override
   void dispose() {
     _communityNoteCtrl.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -49,23 +53,31 @@ class _NearbyScreenState extends State<NearbyScreen> {
     return 'In range (15 m+)';
   }
 
-  Future<void> _sendCommunityUpdate() async {
+  Future<bool> _sendCommunityUpdate() async {
     final text = _communityNoteCtrl.text.trim();
-    if (text.isEmpty) return;
-    setState(() => _sendingCommunity = true);
+    if (text.isEmpty) {
+      setState(() => _communityErrorTick++);
+      return false;
+    }
     await widget.bridge.sendGroupMessage(
       groupId: 'community-broadcast',
       groupName: 'Community Broadcast',
       text: text,
       shareLocation: true,
     );
-    if (!mounted) return;
-    setState(() {
-      _sendingCommunity = false;
-      _communityNoteCtrl.clear();
-    });
+    if (!mounted) return true;
+    _communityNoteCtrl.clear();
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Community update queued for offline mesh relay.')),
+    );
+    return true;
+  }
+
+  void _broadcastSafe() {
+    widget.bridge.sendSafeCheckIn('I am safe and reachable via ResQNet mesh.');
+    setState(() => _safePopped = true);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('"I AM SAFE" broadcast queued for peers and cloud sync.')),
     );
   }
 
@@ -77,73 +89,82 @@ class _NearbyScreenState extends State<NearbyScreen> {
     final textSecondary = dark ? ResQNetColors.darkTextSecondary : ResQNetColors.lightTextSecondary;
     final border = dark ? ResQNetColors.darkBorder : ResQNetColors.lightBorder;
     final subtle = dark ? ResQNetColors.darkSubtle : ResQNetColors.lightSubtle;
+    final query = _searchCtrl.text.trim().toLowerCase();
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(
-        ResQNetSpacing.base,
-        ResQNetSpacing.md,
-        ResQNetSpacing.base,
-        104,
-      ),
+    return Stack(
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Nearby & Mesh',
-                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(color: textPrimary),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'BLE beacon radar + Wi-Fi Direct TCP links (no router required)',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: textSecondary),
-                  ),
-                ],
-              ),
+        CustomScrollView(
+          slivers: [
+            ResQNetSliverHeader(
+              title: 'Nearby & Mesh',
+              subtitle: 'BLE radar + Wi-Fi Direct TCP links (no router required)',
+              expandedHeight: 102,
+              actions: [
+                IconButton.filledTonal(
+                  tooltip: 'Refresh Discovery',
+                  onPressed: () {
+                    widget.bridge.discoverPeers();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Scanning Wi-Fi Direct & BLE peers...')),
+                    );
+                  },
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+                const SizedBox(width: 8),
+              ],
             ),
-            IconButton.filledTonal(
-              tooltip: 'Refresh Discovery',
-              onPressed: () {
-                widget.bridge.discoverPeers();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Scanning Wi-Fi Direct & BLE peers...')),
-                );
-              },
-              icon: const Icon(Icons.refresh_rounded),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(
+                ResQNetSpacing.base,
+                ResQNetSpacing.sm,
+                ResQNetSpacing.base,
+                160,
+              ),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: subtle,
+                      borderRadius: BorderRadius.circular(ResQNetRadius.lg),
+                      border: Border.all(color: border),
+                    ),
+                    child: Row(
+                      children: [
+                        _SegmentTab(
+                          label: 'Nearby People (${snap.tcpPeersCount + snap.wifiPeers.length + snap.blePeersCount})',
+                          selected: _segment == 0,
+                          onTap: () => setState(() => _segment = 0),
+                        ),
+                        _SegmentTab(
+                          label: 'Community Network',
+                          selected: _segment == 1,
+                          onTap: () => setState(() => _segment = 1),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: ResQNetSpacing.base),
+                  if (_segment == 0)
+                    ..._buildNearbyPeopleTab(context, snap, dark, textPrimary, textSecondary, query)
+                  else
+                    ..._buildCommunityTab(context, snap, dark, textPrimary, textSecondary, query),
+                ]),
+              ),
             ),
           ],
         ),
-        const SizedBox(height: ResQNetSpacing.base),
-        Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: subtle,
-            borderRadius: BorderRadius.circular(ResQNetRadius.lg),
-            border: Border.all(color: border),
-          ),
-          child: Row(
-            children: [
-              _SegmentTab(
-                label: 'Nearby People (${snap.tcpPeersCount + snap.wifiPeers.length + snap.blePeersCount})',
-                selected: _segment == 0,
-                onTap: () => setState(() => _segment = 0),
-              ),
-              _SegmentTab(
-                label: 'Community Network',
-                selected: _segment == 1,
-                onTap: () => setState(() => _segment = 1),
-              ),
-            ],
+        // 6. Thumb-friendly Bottom Search pill anchored above floating pill nav
+        Positioned(
+          left: 14,
+          right: 14,
+          bottom: 86,
+          child: BottomSearchPill(
+            controller: _searchCtrl,
+            hintText: _segment == 0 ? 'Filter nearby devices...' : 'Filter community members...',
+            onChanged: (_) => setState(() {}),
           ),
         ),
-        const SizedBox(height: ResQNetSpacing.base),
-        if (_segment == 0)
-          ..._buildNearbyPeopleTab(context, snap, dark, textPrimary, textSecondary)
-        else
-          ..._buildCommunityTab(context, snap, dark, textPrimary, textSecondary),
       ],
     );
   }
@@ -154,6 +175,7 @@ class _NearbyScreenState extends State<NearbyScreen> {
     bool dark,
     Color textPrimary,
     Color textSecondary,
+    String query,
   ) {
     final missingRequirements = <Widget>[];
     if (!snap.hasP2pPermissions || !snap.hasBlePermissions || !snap.hasLocationPermission) {
@@ -193,10 +215,24 @@ class _NearbyScreenState extends State<NearbyScreen> {
       );
     }
 
-    final noNearbyAtAll = snap.tcpConnectedPeers.isEmpty &&
-        snap.wifiPeers.isEmpty &&
-        snap.blePeers.isEmpty &&
-        snap.bleBeacons.isEmpty;
+    final tcpPeers = query.isEmpty
+        ? snap.tcpConnectedPeers
+        : snap.tcpConnectedPeers
+            .where((p) => (p.displayName ?? p.deviceId ?? p.remoteIp).toLowerCase().contains(query))
+            .toList();
+    final wifiPeers = query.isEmpty
+        ? snap.wifiPeers
+        : snap.wifiPeers.where((p) => p.deviceName.toLowerCase().contains(query)).toList();
+    final blePeers = query.isEmpty
+        ? snap.blePeers
+        : snap.blePeers.where((b) => b.deviceName.toLowerCase().contains(query)).toList();
+    final bleBeacons = query.isEmpty
+        ? snap.bleBeacons
+        : snap.bleBeacons
+            .where((b) => '${b.matchedDeviceName ?? ''} ${b.senderTag} ${b.category}'.toLowerCase().contains(query))
+            .toList();
+
+    final noNearbyAtAll = tcpPeers.isEmpty && wifiPeers.isEmpty && blePeers.isEmpty && bleBeacons.isEmpty;
 
     return [
       if (missingRequirements.isNotEmpty) ...[
@@ -244,10 +280,16 @@ class _NearbyScreenState extends State<NearbyScreen> {
                   textColor: snap.isDiscovering ? ResQNetColors.safeGreen : textSecondary,
                   animateDot: snap.isDiscovering,
                 ),
-                const Spacer(),
-                Text(
-                  snap.thisDeviceName.isNotEmpty ? snap.thisDeviceName : snap.deviceId,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(color: textSecondary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: CopyFeedbackButton(
+                      value: snap.thisDeviceName.isNotEmpty ? snap.thisDeviceName : snap.deviceId,
+                      label: snap.thisDeviceName.isNotEmpty ? snap.thisDeviceName : snap.deviceId,
+                      snackbarMessage: 'Device name copied.',
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -262,29 +304,41 @@ class _NearbyScreenState extends State<NearbyScreen> {
             Row(
               children: [
                 Expanded(
-                  child: FilledButton.icon(
-                    onPressed: widget.bridge.discoverPeers,
-                    icon: const Icon(Icons.radar_rounded, size: 18),
-                    label: const Text('Scan Nearby'),
+                  child: SpinnerToCheckButton(
+                    label: 'Scan Nearby',
+                    successLabel: 'Scanning',
+                    icon: Icons.radar_rounded,
+                    onPressed: () async {
+                      await widget.bridge.discoverPeers();
+                      return true;
+                    },
                   ),
                 ),
                 const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final loc = await widget.bridge.refreshLocationNow();
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          loc['ok'] == true
-                              ? 'GPS refreshed (${(loc['lat'] as num?)?.toStringAsFixed(4)}, ${(loc['lng'] as num?)?.toStringAsFixed(4)})'
-                              : 'Waiting for GNSS fix (${loc['error'] ?? 'enable GPS outdoors'})',
-                        ),
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.my_location_rounded, size: 18),
-                  label: const Text('GPS Fix'),
+                SizedBox(
+                  width: 112,
+                  child: SpinnerToCheckButton(
+                    label: 'GPS Fix',
+                    successLabel: 'Locked',
+                    icon: Icons.my_location_rounded,
+                    tonal: true,
+                    compact: true,
+                    onPressed: () async {
+                      final loc = await widget.bridge.refreshLocationNow();
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              loc['ok'] == true
+                                  ? 'GPS refreshed (${(loc['lat'] as num?)?.toStringAsFixed(4)}, ${(loc['lng'] as num?)?.toStringAsFixed(4)})'
+                                  : 'Waiting for GNSS fix (${loc['error'] ?? 'enable GPS outdoors'})',
+                            ),
+                          ),
+                        );
+                      }
+                      return loc['ok'] == true;
+                    },
+                  ),
                 ),
               ],
             ),
@@ -293,19 +347,19 @@ class _NearbyScreenState extends State<NearbyScreen> {
       ),
       const SizedBox(height: ResQNetSpacing.lg),
 
-      if (snap.bleBeacons.isNotEmpty) ...[
+      if (bleBeacons.isNotEmpty) ...[
         const SectionHeader(title: 'Urgent BLE Emergency Beacons'),
         const SizedBox(height: ResQNetSpacing.sm),
-        ...snap.bleBeacons.map((b) => Padding(
+        ...bleBeacons.map((b) => Padding(
               padding: const EdgeInsets.only(bottom: ResQNetSpacing.sm),
               child: PremiumSurfaceCard(
                 backgroundColor: dark ? ResQNetColors.emergencyRedDarkSoft : ResQNetColors.emergencyRedSoft,
                 borderColor: ResQNetColors.emergencyRed.withValues(alpha: 0.35),
                 child: Row(
                   children: [
-                    CircleAvatar(
+                    const CircleAvatar(
                       backgroundColor: ResQNetColors.emergencyRed,
-                      child: const Icon(Icons.sos_rounded, color: Colors.white, size: 18),
+                      child: Icon(Icons.sos_rounded, color: Colors.white, size: 18),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -333,96 +387,127 @@ class _NearbyScreenState extends State<NearbyScreen> {
         const SizedBox(height: ResQNetSpacing.md),
       ],
 
-      if (snap.tcpConnectedPeers.isNotEmpty) ...[
+      if (tcpPeers.isNotEmpty) ...[
         const SectionHeader(title: 'Wi-Fi Direct Active Links'),
         const SizedBox(height: ResQNetSpacing.sm),
-        ...snap.tcpConnectedPeers.map((peer) => Padding(
+        ...tcpPeers.map((peer) => Padding(
               padding: const EdgeInsets.only(bottom: ResQNetSpacing.sm),
-              child: PremiumSurfaceCard(
-                child: Row(
-                  children: [
-                    InitialsAvatar(
-                      name: peer.displayName ?? peer.deviceId ?? peer.remoteIp,
-                      backgroundColor: ResQNetColors.safeGreenSoft,
-                      textColor: ResQNetColors.safeGreen,
+              child: LongPressActionMenu(
+                title: peer.displayName ?? peer.deviceId ?? peer.remoteIp,
+                actions: [
+                  LongPressShortcutAction(
+                    icon: Icons.chat_bubble_outline_rounded,
+                    label: 'Open Encrypted Chat',
+                    onTap: () => widget.onOpenChatPeer(
+                      peer.deviceId ?? peer.remoteIp,
+                      peer.displayName ?? peer.remoteIp,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            peer.displayName?.isNotEmpty == true
-                                ? peer.displayName!
-                                : (peer.deviceId ?? 'Linked Device'),
-                            style: Theme.of(context).textTheme.titleMedium?.copyWith(color: textPrimary),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${peer.remoteIp}:8888 • E2E TCP Ready',
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: ResQNetColors.safeGreen),
-                          ),
-                        ],
+                  ),
+                  LongPressShortcutAction(
+                    icon: Icons.link_off_rounded,
+                    label: 'Disconnect Peer',
+                    color: ResQNetColors.emergencyRed,
+                    onTap: widget.bridge.disconnectPeer,
+                  ),
+                ],
+                child: PremiumSurfaceCard(
+                  child: Row(
+                    children: [
+                      InitialsAvatar(
+                        name: peer.displayName ?? peer.deviceId ?? peer.remoteIp,
+                        backgroundColor: ResQNetColors.safeGreenSoft,
+                        textColor: ResQNetColors.safeGreen,
                       ),
-                    ),
-                    FilledButton.tonal(
-                      onPressed: () => widget.onOpenChatPeer(
-                        peer.deviceId ?? peer.remoteIp,
-                        peer.displayName ?? peer.remoteIp,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              peer.displayName?.isNotEmpty == true
+                                  ? peer.displayName!
+                                  : (peer.deviceId ?? 'Linked Device'),
+                              style: Theme.of(context).textTheme.titleMedium?.copyWith(color: textPrimary),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${peer.remoteIp}:8888 • E2E TCP Ready',
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: ResQNetColors.safeGreen),
+                            ),
+                          ],
+                        ),
                       ),
-                      child: const Text('Chat'),
-                    ),
-                    const SizedBox(width: 6),
-                    IconButton(
-                      tooltip: 'Disconnect Peer',
-                      onPressed: widget.bridge.disconnectPeer,
-                      icon: const Icon(Icons.link_off_rounded),
-                    ),
-                  ],
+                      FilledButton.tonal(
+                        onPressed: () => widget.onOpenChatPeer(
+                          peer.deviceId ?? peer.remoteIp,
+                          peer.displayName ?? peer.remoteIp,
+                        ),
+                        child: const Text('Chat'),
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        tooltip: 'Disconnect Peer',
+                        onPressed: widget.bridge.disconnectPeer,
+                        icon: const Icon(Icons.link_off_rounded),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             )),
         const SizedBox(height: ResQNetSpacing.md),
       ],
 
-      if (snap.wifiPeers.isNotEmpty) ...[
+      if (wifiPeers.isNotEmpty) ...[
         const SectionHeader(title: 'Discovered Wi-Fi Direct Devices'),
         const SizedBox(height: ResQNetSpacing.sm),
-        ...snap.wifiPeers.map((p) {
+        ...wifiPeers.map((p) {
           final isConnected = p.status == 0;
           return Padding(
             padding: const EdgeInsets.only(bottom: ResQNetSpacing.sm),
-            child: PremiumSurfaceCard(
-              child: Row(
-                children: [
-                  InitialsAvatar(name: p.deviceName),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(p.deviceName,
-                            style: Theme.of(context).textTheme.titleMedium?.copyWith(color: textPrimary)),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${p.statusLabel} • ${p.deviceAddress}',
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: textSecondary),
-                        ),
-                      ],
+            child: LongPressActionMenu(
+              title: p.deviceName,
+              actions: [
+                LongPressShortcutAction(
+                  icon: isConnected ? Icons.chat_bubble_outline_rounded : Icons.wifi_rounded,
+                  label: isConnected ? 'Message Peer' : 'Connect via Wi-Fi Direct',
+                  onTap: isConnected
+                      ? () => widget.onOpenChatPeer(p.deviceName, p.deviceName)
+                      : () => widget.bridge.connectToPeer(p.deviceAddress),
+                ),
+              ],
+              child: PremiumSurfaceCard(
+                child: Row(
+                  children: [
+                    InitialsAvatar(name: p.deviceName),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(p.deviceName,
+                              style: Theme.of(context).textTheme.titleMedium?.copyWith(color: textPrimary)),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${p.statusLabel} • ${p.deviceAddress}',
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: textSecondary),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  FilledButton(
-                    onPressed: isConnected
-                        ? () => widget.onOpenChatPeer(p.deviceName, p.deviceName)
-                        : () {
-                            widget.bridge.connectToPeer(p.deviceAddress);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('Connecting to ${p.deviceName}...')),
-                            );
-                          },
-                    child: Text(isConnected ? 'Message' : 'Connect'),
-                  ),
-                ],
+                    FilledButton(
+                      onPressed: isConnected
+                          ? () => widget.onOpenChatPeer(p.deviceName, p.deviceName)
+                          : () {
+                              widget.bridge.connectToPeer(p.deviceAddress);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Connecting to ${p.deviceName}...')),
+                              );
+                            },
+                      child: Text(isConnected ? 'Message' : 'Connect'),
+                    ),
+                  ],
+                ),
               ),
             ),
           );
@@ -430,10 +515,10 @@ class _NearbyScreenState extends State<NearbyScreen> {
         const SizedBox(height: ResQNetSpacing.md),
       ],
 
-      if (snap.blePeers.isNotEmpty) ...[
+      if (blePeers.isNotEmpty) ...[
         const SectionHeader(title: 'Nearby BLE ResQNet Signals'),
         const SizedBox(height: ResQNetSpacing.sm),
-        ...snap.blePeers.map((b) => Padding(
+        ...blePeers.map((b) => Padding(
               padding: const EdgeInsets.only(bottom: ResQNetSpacing.sm),
               child: PremiumSurfaceCard(
                 child: Row(
@@ -481,14 +566,17 @@ class _NearbyScreenState extends State<NearbyScreen> {
       if (noNearbyAtAll)
         EmptyStateView(
           icon: Icons.wifi_tethering_rounded,
-          title: 'No nearby devices detected yet',
-          subtitle:
-              'Keep ResQNet open on nearby phones with Wi-Fi and Bluetooth on. Emergency beacons trigger automatically over BLE without pairing.',
-          action: FilledButton.icon(
-            onPressed: widget.bridge.discoverPeers,
-            icon: const Icon(Icons.radar_rounded, size: 18),
-            label: const Text('Start Peer Scan'),
-          ),
+          title: query.isEmpty ? 'No nearby devices detected yet' : 'No matching devices',
+          subtitle: query.isEmpty
+              ? 'Keep ResQNet open on nearby phones with Wi-Fi and Bluetooth on. Emergency beacons trigger automatically over BLE without pairing.'
+              : 'No discovered BLE or Wi-Fi Direct peer matches "$query".',
+          action: query.isEmpty
+              ? FilledButton.icon(
+                  onPressed: widget.bridge.discoverPeers,
+                  icon: const Icon(Icons.radar_rounded, size: 18),
+                  label: const Text('Start Peer Scan'),
+                )
+              : null,
         ),
     ];
   }
@@ -499,9 +587,16 @@ class _NearbyScreenState extends State<NearbyScreen> {
     bool dark,
     Color textPrimary,
     Color textSecondary,
+    String query,
   ) {
-    final missingPeers = snap.heartbeats.where((h) => h.reachabilityStatus == 'MISSING_ALERT').toList();
-    final activePeers = snap.heartbeats.where((h) => h.reachabilityStatus != 'MISSING_ALERT').toList();
+    final missingPeers = snap.heartbeats
+        .where((h) => h.reachabilityStatus == 'MISSING_ALERT')
+        .where((h) => query.isEmpty || h.displayName.toLowerCase().contains(query))
+        .toList();
+    final activePeers = snap.heartbeats
+        .where((h) => h.reachabilityStatus != 'MISSING_ALERT')
+        .where((h) => query.isEmpty || h.displayName.toLowerCase().contains(query))
+        .toList();
 
     return [
       PremiumSurfaceCard(
@@ -511,7 +606,9 @@ class _NearbyScreenState extends State<NearbyScreen> {
               width: 44,
               height: 44,
               decoration: BoxDecoration(
-                color: snap.disasterModeEnabled ? ResQNetColors.emergencyRedSoft : ResQNetColors.cobalt.withValues(alpha: 0.12),
+                color: snap.disasterModeEnabled
+                    ? ResQNetColors.emergencyRedSoft
+                    : ResQNetColors.cobalt.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Icon(
@@ -534,9 +631,11 @@ class _NearbyScreenState extends State<NearbyScreen> {
                 ],
               ),
             ),
-            Switch(
+            const SizedBox(width: 8),
+            BouncySwitch(
               value: snap.disasterModeEnabled,
               onChanged: (v) => widget.bridge.setDisasterMode(v),
+              activeColor: ResQNetColors.emergencyRed,
             ),
           ],
         ),
@@ -556,58 +655,69 @@ class _NearbyScreenState extends State<NearbyScreen> {
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(color: textPrimary)),
                   const SizedBox(height: 2),
                   Text(
-                    'Background schedule: every 30m • Last updated: ${_formatAge(snap.lastPresenceRefreshMs)}',
+                    'Schedule: ~30m • Last: ${_formatAge(snap.lastPresenceRefreshMs)}',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(color: textSecondary),
                   ),
                 ],
               ),
             ),
-            FilledButton.tonal(
-              onPressed: _refreshingPresence
-                  ? null
-                  : () async {
-                      setState(() => _refreshingPresence = true);
-                      await widget.bridge.refreshPresenceNow();
-                      if (!mounted) return;
-                      setState(() => _refreshingPresence = false);
-                    },
-              child: Text(_refreshingPresence ? 'Refreshing...' : 'Refresh Presence'),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 108,
+              child: SpinnerToCheckButton(
+                label: 'Refresh',
+                successLabel: 'Updated',
+                tonal: true,
+                compact: true,
+                onPressed: () async {
+                  await widget.bridge.refreshPresenceNow();
+                  return true;
+                },
+              ),
             ),
           ],
         ),
       ),
       const SizedBox(height: ResQNetSpacing.md),
 
-      ScaleTap(
-        onTap: () {
-          widget.bridge.sendSafeCheckIn('I am safe and reachable via ResQNet mesh.');
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('"I AM SAFE" broadcast queued for peers and cloud sync.')),
-          );
-        },
-        child: PremiumSurfaceCard(
-          backgroundColor: dark ? ResQNetColors.safeGreenDarkSoft : ResQNetColors.safeGreenSoft,
-          borderColor: ResQNetColors.safeGreen.withValues(alpha: 0.4),
-          child: Row(
-            children: [
-              const Icon(Icons.verified_user_rounded, color: ResQNetColors.safeGreen, size: 28),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Broadcast "I AM SAFE"',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(color: ResQNetColors.safeGreen)),
-                    Text(
-                      'Share a calm check-in across linked peers without triggering emergency alarms.',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: textSecondary),
-                    ),
-                  ],
+      PremiumSurfaceCard(
+        backgroundColor: dark ? ResQNetColors.safeGreenDarkSoft : ResQNetColors.safeGreenSoft,
+        borderColor: ResQNetColors.safeGreen.withValues(alpha: 0.4),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.verified_user_rounded, color: ResQNetColors.safeGreen, size: 26),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Broadcast "I AM SAFE"',
+                          style: Theme.of(context).textTheme.titleMedium?.copyWith(color: ResQNetColors.safeGreen)),
+                      Text(
+                        'Share a calm check-in across linked peers without triggering emergency alarms.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: textSecondary),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const Icon(Icons.arrow_forward_ios_rounded, size: 16, color: ResQNetColors.safeGreen),
-            ],
-          ),
+                HeartPopButton(
+                  active: _safePopped,
+                  onTap: _broadcastSafe,
+                  tooltip: 'Broadcast I AM SAFE',
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            HoldToFillButton(
+              label: 'Broadcast I Am Safe',
+              holdHint: 'Hold to confirm',
+              icon: Icons.favorite_rounded,
+              color: ResQNetColors.safeGreen,
+              onConfirmed: _broadcastSafe,
+            ),
+          ],
         ),
       ),
       const SizedBox(height: ResQNetSpacing.md),
@@ -619,22 +729,30 @@ class _NearbyScreenState extends State<NearbyScreen> {
             Text('Community Update',
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(color: textPrimary)),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _communityNoteCtrl,
-                    decoration: const InputDecoration(
-                      hintText: 'Share shelter status, blocked road, or water point...',
+            ShakeOnError(
+              errorCount: _communityErrorTick,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _communityNoteCtrl,
+                      decoration: const InputDecoration(
+                        hintText: 'Share shelter status, blocked road, or water point...',
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                IconButton.filled(
-                  onPressed: _sendingCommunity ? null : _sendCommunityUpdate,
-                  icon: const Icon(Icons.send_rounded),
-                ),
-              ],
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 82,
+                    child: SpinnerToCheckButton(
+                      label: 'Post',
+                      successLabel: 'Sent',
+                      compact: true,
+                      onPressed: _sendCommunityUpdate,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -702,7 +820,7 @@ class _SegmentTab extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         child: AnimatedContainer(
-          duration: ResQNetMotion.quick,
+          duration: ResQNetMotion.of(context, ResQNetMotion.quick),
           curve: ResQNetMotion.easeOut,
           padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
           decoration: BoxDecoration(
@@ -736,7 +854,9 @@ class _RssiSignalBars extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bars = rssi >= -55 ? 4 : (rssi >= -68 ? 3 : (rssi >= -82 ? 2 : 1));
-    final color = bars >= 3 ? ResQNetColors.safeGreen : (bars == 2 ? ResQNetColors.directAmber : ResQNetColors.emergencyRed);
+    final color = bars >= 3
+        ? ResQNetColors.safeGreen
+        : (bars == 2 ? ResQNetColors.directAmber : ResQNetColors.emergencyRed);
     return Row(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.end,

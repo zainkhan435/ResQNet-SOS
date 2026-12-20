@@ -7,6 +7,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../native_bridge.dart';
 import '../theme/resqnet_theme.dart';
+import '../widgets/interactions.dart';
 import '../widgets/motion.dart';
 
 class DisasterMapScreen extends StatefulWidget {
@@ -26,6 +27,7 @@ class _DisasterMapScreenState extends State<DisasterMapScreen> {
   bool _showMissingZone = true;
   bool _downloading = false;
   bool _refreshingGps = false;
+  bool _panelExpanded = true;
   List<Map<String, dynamic>> _regions = const [];
   int _tileGeneration = 0;
 
@@ -129,7 +131,17 @@ class _DisasterMapScreenState extends State<DisasterMapScreen> {
             const SizedBox(height: 12),
             ...lines.map((l) => Padding(
                   padding: const EdgeInsets.only(bottom: 4),
-                  child: Text(l, style: Theme.of(ctx).textTheme.bodyMedium),
+                  child: Row(
+                    children: [
+                      Expanded(child: Text(l, style: Theme.of(ctx).textTheme.bodyMedium)),
+                      if (l.contains('GPS:') || l.contains('Coordinates:'))
+                        CopyFeedbackButton(
+                          value: l.replaceFirst(RegExp(r'^(GPS:|Coordinates:)\s*'), ''),
+                          label: 'Copy coordinates',
+                          iconOnly: true,
+                        ),
+                    ],
+                  ),
                 )),
             if (showSosActions && sosId != null && widget.bridge != null) ...[
               const SizedBox(height: 12),
@@ -446,99 +458,115 @@ class _DisasterMapScreenState extends State<DisasterMapScreen> {
         ),
 
         Positioned(
-          top: 12,
+          top: MediaQuery.paddingOf(context).top + 10,
           left: 14,
           right: 14,
-          child: Column(
-            children: [
-              PremiumSurfaceCard(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          child: LiquidGlassSurface(
+            borderRadius: BorderRadius.circular(22),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    Row(
-                      children: [
-                        Icon(
-                          hasDeviceFix ? Icons.gps_fixed_rounded : Icons.gps_not_fixed_rounded,
-                          size: 18,
-                          color: hasDeviceFix ? ResQNetColors.safeGreen : ResQNetColors.directAmber,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Disaster & Offline Map',
-                                  style: Theme.of(context).textTheme.titleMedium?.copyWith(color: textPrimary)),
-                              Text(
-                                gpsStatusLabel,
-                                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: textSecondary),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (_refreshingGps || _downloading)
-                          const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                        else ...[
-                          IconButton(
-                            tooltip: 'Refresh GPS Fix',
-                            onPressed: widget.bridge == null
-                                ? null
-                                : () async {
-                                    setState(() => _refreshingGps = true);
-                                    await widget.bridge!.refreshLocationNow();
-                                    if (!mounted) return;
-                                    setState(() => _refreshingGps = false);
-                                  },
-                            icon: const Icon(Icons.my_location_rounded, size: 20),
-                          ),
-                          IconButton(
-                            tooltip: 'Offline Map Packs',
-                            onPressed: () => _showOfflinePacksSheet(baseCenter),
-                            icon: Icon(
-                              hasRegions ? Icons.offline_pin_rounded : Icons.download_for_offline_outlined,
-                              size: 21,
-                              color: hasRegions && !hasStale ? ResQNetColors.safeGreen : ResQNetColors.cobalt,
-                            ),
-                          ),
-                        ],
-                      ],
+                    Icon(
+                      hasDeviceFix ? Icons.gps_fixed_rounded : Icons.gps_not_fixed_rounded,
+                      size: 18,
+                      color: hasDeviceFix ? ResQNetColors.safeGreen : ResQNetColors.directAmber,
                     ),
-                    const SizedBox(height: 8),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          FilterChip(
-                            label: const Text('SOS'),
-                            selected: _showSos,
-                            onSelected: (v) => setState(() => _showSos = v),
-                          ),
-                          const SizedBox(width: 6),
-                          FilterChip(
-                            label: const Text('People'),
-                            selected: _showPeople,
-                            onSelected: (v) => setState(() => _showPeople = v),
-                          ),
-                          const SizedBox(width: 6),
-                          FilterChip(
-                            label: const Text('Shelters & Hospitals'),
-                            selected: _showFacilities,
-                            onSelected: (v) => setState(() => _showFacilities = v),
-                          ),
-                          const SizedBox(width: 6),
-                          FilterChip(
-                            label: const Text('25m Missing Ring'),
-                            selected: _showMissingZone,
-                            onSelected: (v) => setState(() => _showMissingZone = v),
+                          Text('Disaster & Offline Map',
+                              style: Theme.of(context).textTheme.titleMedium?.copyWith(color: textPrimary)),
+                          Text(
+                            gpsStatusLabel,
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: textSecondary),
                           ),
                         ],
                       ),
                     ),
+                    if (_refreshingGps || _downloading)
+                      const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                    else ...[
+                      IconButton(
+                        tooltip: 'Refresh GPS Fix',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: widget.bridge == null
+                            ? null
+                            : () async {
+                                setState(() => _refreshingGps = true);
+                                await widget.bridge!.refreshLocationNow();
+                                if (!mounted) return;
+                                setState(() => _refreshingGps = false);
+                              },
+                        icon: const Icon(Icons.my_location_rounded, size: 19),
+                      ),
+                      IconButton(
+                        tooltip: 'Offline Map Packs',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _showOfflinePacksSheet(baseCenter),
+                        icon: Icon(
+                          hasRegions ? Icons.offline_pin_rounded : Icons.download_for_offline_outlined,
+                          size: 20,
+                          color: hasRegions && !hasStale ? ResQNetColors.safeGreen : ResQNetColors.cobalt,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: _panelExpanded ? 'Collapse Filters' : 'Expand Filters',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => setState(() => _panelExpanded = !_panelExpanded),
+                        icon: Icon(
+                          _panelExpanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+                          size: 20,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
-              ),
-            ],
+                AnimatedSize(
+                  duration: ResQNetMotion.of(context, ResQNetMotion.normal),
+                  curve: ResQNetMotion.easeOut,
+                  child: !_panelExpanded
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                FilterChip(
+                                  label: const Text('SOS'),
+                                  selected: _showSos,
+                                  onSelected: (v) => setState(() => _showSos = v),
+                                ),
+                                const SizedBox(width: 6),
+                                FilterChip(
+                                  label: const Text('People'),
+                                  selected: _showPeople,
+                                  onSelected: (v) => setState(() => _showPeople = v),
+                                ),
+                                const SizedBox(width: 6),
+                                FilterChip(
+                                  label: const Text('Shelters & Hospitals'),
+                                  selected: _showFacilities,
+                                  onSelected: (v) => setState(() => _showFacilities = v),
+                                ),
+                                const SizedBox(width: 6),
+                                FilterChip(
+                                  label: const Text('25m Missing Ring'),
+                                  selected: _showMissingZone,
+                                  onSelected: (v) => setState(() => _showMissingZone = v),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                ),
+              ],
+            ),
           ),
         ),
 

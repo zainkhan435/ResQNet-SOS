@@ -6,11 +6,14 @@ import 'package:resqnet_flutter_ui/main.dart';
 import 'package:resqnet_flutter_ui/native_bridge.dart';
 import 'package:resqnet_flutter_ui/screens/onboarding_screen.dart';
 import 'package:resqnet_flutter_ui/screens/profile_screen.dart';
+import 'package:resqnet_flutter_ui/widgets/interactions.dart';
+import 'package:resqnet_flutter_ui/widgets/navigation_chrome.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('ResQNet Flutter app renders 5-tab shell, 3-mode separation, and Gemini AI sheet', (WidgetTester tester) async {
+  testWidgets('ResQNet Flutter app renders floating pill nav, drawer, FAB menu, 3-mode separation, and Gemini AI',
+      (WidgetTester tester) async {
     tester.view.physicalSize = const Size(412, 915);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -19,39 +22,68 @@ void main() {
     await tester.pumpWidget(const ResQNetFlutterApp());
     await tester.pumpAndSettle();
 
-    // Home screen: Mode A, Mode B, Mode C, Community Network
+    // Floating pill nav bar & Home screen: Mode A, Mode B, Mode C, Community Network
+    expect(find.byType(FloatingPillNavBar), findsOneWidget);
+    expect(find.byType(HoldToFillButton), findsOneWidget);
+    expect(find.byType(HeartPopButton), findsOneWidget);
     expect(find.textContaining('SEND EMERGENCY SOS'), findsOneWidget);
     expect(find.textContaining('Wi-Fi Direct'), findsWidgets);
     expect(find.textContaining('Quick Private'), findsOneWidget);
-    expect(find.textContaining('I Am Safe'), findsOneWidget);
 
-    // Open Gemini AI Assistant modal sheet
+    // Push-over drawer opens and closes
+    await tester.tap(find.byTooltip('Open Menu'));
+    await tester.pumpAndSettle();
+    expect(find.text('Home Overview'), findsOneWidget);
+    expect(find.text('Encrypted Messages'), findsOneWidget);
+    await tester.tap(find.text('Home Overview'));
+    await tester.pumpAndSettle();
+
+    // Expandable Action Menu FAB expands contextual items
+    await tester.tap(find.byIcon(Icons.add_rounded));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: find.byType(ExpandableActionMenu), matching: find.text('Wi-Fi Direct Alert')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: find.byType(ExpandableActionMenu), matching: find.text('Gemini AI Guide')),
+      findsOneWidget,
+    );
+    // Close FAB menu
+    await tester.tap(find.byIcon(Icons.add_rounded));
+    await tester.pumpAndSettle();
+
+    // Open Gemini AI expanded modal screen
     await tester.tap(find.text('Gemini AI'));
     await tester.pumpAndSettle();
     expect(find.textContaining('How do I send an SOS?'), findsOneWidget);
-    // Close bottom sheet
-    await tester.tapAt(const Offset(20, 20));
+    await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
 
-    // Navigate all 5 tabs: Nearby, Messages, Map, Profile
-    await tester.tap(find.text('Nearby'));
+    // Navigate all 5 tabs via floating pill nav bar
+    await tester.tap(find.descendant(of: find.byType(FloatingPillNavBar), matching: find.text('Nearby')));
     await tester.pumpAndSettle();
     expect(find.text('Nearby & Mesh'), findsOneWidget);
     expect(find.text('Community Network'), findsOneWidget);
+    expect(find.byType(BottomSearchPill), findsOneWidget);
 
-    await tester.tap(find.text('Messages'));
+    await tester.tap(find.descendant(of: find.byType(FloatingPillNavBar), matching: find.text('Messages')));
     await tester.pumpAndSettle();
     expect(find.text('Private 1-to-1'), findsOneWidget);
     expect(find.text('Wi-Fi Emergency'), findsOneWidget);
     expect(find.text('Groups'), findsOneWidget);
+    expect(find.byType(ExpandablePlusMenu), findsOneWidget);
 
-    await tester.tap(find.text('Map'));
+    await tester.tap(find.descendant(of: find.byType(FloatingPillNavBar), matching: find.text('Map')));
     await tester.pumpAndSettle();
     expect(find.text('Disaster & Offline Map'), findsOneWidget);
 
-    await tester.tap(find.text('Profile'));
+    await tester.tap(find.descendant(of: find.byType(FloatingPillNavBar), matching: find.text('Profile')));
     await tester.pumpAndSettle();
-    expect(find.text('Profile & Triage'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(ProfileScreen), matching: find.text('Profile & Triage')),
+      findsOneWidget,
+    );
     expect(find.textContaining('Emergency AI Guide'), findsOneWidget);
     final profileScrollable = find.descendant(
       of: find.byType(ProfileScreen),
@@ -63,6 +95,101 @@ void main() {
       scrollable: profileScrollable,
     );
     expect(find.textContaining('Offline E2E Security & TOFU Peer Keys'), findsOneWidget);
+  });
+
+  testWidgets('Premium interaction widgets honor success, error shake, copy feedback, and disabled reason',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    var slideConfirmed = false;
+    var holdConfirmed = false;
+    var switchValue = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (ctx, setState) => ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                SpinnerToCheckButton(
+                  label: 'Run Sync',
+                  successLabel: 'Synced',
+                  onPressed: () async => true,
+                ),
+                const SizedBox(height: 8),
+                const SpinnerToCheckButton(
+                  label: 'Disabled Action',
+                  onPressed: null,
+                  disabledReason: 'Requires active connection',
+                ),
+                const SizedBox(height: 8),
+                SlideToConfirmBar(
+                  label: 'Slide to SOS',
+                  accentColor: Colors.red,
+                  onConfirmed: () => slideConfirmed = true,
+                ),
+                const SizedBox(height: 8),
+                HoldToFillButton(
+                  label: 'Hold Safe',
+                  icon: Icons.verified_user_rounded,
+                  color: Colors.green,
+                  holdDuration: const Duration(milliseconds: 120),
+                  onConfirmed: () => holdConfirmed = true,
+                ),
+                const SizedBox(height: 8),
+                CopyFeedbackButton(value: 'RN-1234', label: 'Copy Tag'),
+                const SizedBox(height: 8),
+                BouncySwitch(
+                  value: switchValue,
+                  onChanged: (v) => setState(() => switchValue = v),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // Spinner to Check transitions only after success
+    await tester.tap(find.text('Run Sync'));
+    await tester.pumpAndSettle();
+    expect(find.text('Synced'), findsOneWidget);
+
+    // Disabled state explains why
+    await tester.tap(find.text('Disabled Action'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.text('Requires active connection'), findsOneWidget);
+    ScaffoldMessenger.of(tester.element(find.byType(Scaffold))).clearSnackBars();
+    await tester.pumpAndSettle();
+
+    // Copy feedback switches label
+    await tester.tap(find.text('Copy Tag'));
+    await tester.pumpAndSettle();
+    expect(find.text('Copied'), findsOneWidget);
+
+    // Bouncy switch toggles state
+    await tester.tap(find.byType(BouncySwitch));
+    await tester.pumpAndSettle();
+    expect(switchValue, isTrue);
+
+    // Slide to confirm via drag across the full bar width
+    final slideCenter = tester.getCenter(find.byIcon(Icons.arrow_forward_rounded));
+    await tester.dragFrom(slideCenter, const Offset(340, 0));
+    await tester.pumpAndSettle();
+    expect(slideConfirmed, isTrue);
+
+    // Hold to fill confirms after hold duration (accounting for press timeout + animation frames)
+    final holdGesture = await tester.startGesture(tester.getCenter(find.text('Hold Safe')));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 160));
+    await tester.pump(const Duration(milliseconds: 160));
+    await holdGesture.up();
+    await tester.pumpAndSettle();
+    expect(holdConfirmed, isTrue);
   });
 
   testWidgets('OnboardingFlowScreen walks Welcome -> Permissions -> Offline Identity', (WidgetTester tester) async {

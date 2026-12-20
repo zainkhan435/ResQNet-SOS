@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'l10n.dart';
 import 'native_bridge.dart';
@@ -9,7 +10,9 @@ import 'screens/nearby_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/profile_screen.dart';
 import 'theme/resqnet_theme.dart';
+import 'widgets/interactions.dart';
 import 'widgets/motion.dart';
+import 'widgets/navigation_chrome.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,7 +28,10 @@ class ResQNetFlutterApp extends StatefulWidget {
 
 class _ResQNetFlutterAppState extends State<ResQNetFlutterApp> {
   final NativeBridgeClient _bridge = NativeBridgeClient();
+  final PageController _pageCtrl = PageController();
   int _tabIndex = 0;
+  bool _drawerOpen = false;
+  bool _fabOpen = false;
   String? _selectedChatPeerId;
   String? _selectedChatPeerName;
   String? _focusedSosId;
@@ -39,27 +45,59 @@ class _ResQNetFlutterAppState extends State<ResQNetFlutterApp> {
 
   @override
   void dispose() {
+    _pageCtrl.dispose();
     _bridge.dispose();
     super.dispose();
   }
 
-  void _openAiSheet(BuildContext context, NativeSnapshot snap) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => AiAssistantSheet(snapshot: snap, bridge: _bridge),
+  void _selectTab(int idx, {bool animate = true}) {
+    final target = idx.clamp(0, 4);
+    setState(() {
+      _tabIndex = target;
+      _drawerOpen = false;
+      _fabOpen = false;
+    });
+    if (_pageCtrl.hasClients) {
+      final reduced = ResQNetMotion.isReduced(context);
+      if (!animate || reduced) {
+        _pageCtrl.jumpToPage(target);
+      } else {
+        _pageCtrl.animateToPage(
+          target,
+          duration: ResQNetMotion.normal,
+          curve: ResQNetMotion.easeOut,
+        );
+      }
+    }
+  }
+
+  void _openAiScreen(BuildContext context, NativeSnapshot snap) {
+    setState(() {
+      _drawerOpen = false;
+      _fabOpen = false;
+    });
+    pushExpandedScreen(
+      context,
+      builder: (_) => Material(
+        color: Colors.transparent,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(28),
+              child: AiAssistantSheet(snapshot: snap, bridge: _bridge),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
   void _openReportDetailSheet(BuildContext context, NativeSnapshot snap, String sosId) {
     final match = snap.reports.where((r) => r.id == sosId).toList();
     if (match.isEmpty) {
-      setState(() {
-        _focusedSosId = sosId;
-        _tabIndex = 4;
-      });
+      _focusedSosId = sosId;
+      _selectTab(4);
       return;
     }
     final r = match.first;
@@ -99,22 +137,23 @@ class _ResQNetFlutterAppState extends State<ResQNetFlutterApp> {
             Row(
               children: [
                 Expanded(
-                  child: FilledButton(
-                    onPressed: () {
-                      _bridge.acknowledgeSos(r.id, 'Acknowledged & alert silenced');
-                      Navigator.pop(ctx);
+                  child: SpinnerToCheckButton(
+                    label: 'Acknowledge & Silence',
+                    successLabel: 'Acknowledged',
+                    icon: Icons.check_rounded,
+                    onPressed: () async {
+                      await _bridge.markSosReadAndSilence(r.id);
+                      await _bridge.acknowledgeSos(r.id, 'Acknowledged & alert silenced');
+                      return true;
                     },
-                    child: const Text('Acknowledge & Silence'),
                   ),
                 ),
                 const SizedBox(width: 8),
                 OutlinedButton(
                   onPressed: () {
                     Navigator.pop(ctx);
-                    setState(() {
-                      _focusedSosId = r.id;
-                      _tabIndex = 4;
-                    });
+                    _focusedSosId = r.id;
+                    _selectTab(4);
                   },
                   child: const Text('Full Triage'),
                 ),
@@ -135,15 +174,97 @@ class _ResQNetFlutterAppState extends State<ResQNetFlutterApp> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       final targetTab = (snap.deepLinkTab ?? 4).clamp(0, 4);
-      setState(() {
-        _tabIndex = targetTab;
-        if (snap.deepLinkSosId != null && snap.deepLinkSosId!.isNotEmpty) {
-          _focusedSosId = snap.deepLinkSosId;
-        }
-      });
+      if (snap.deepLinkSosId != null && snap.deepLinkSosId!.isNotEmpty) {
+        _focusedSosId = snap.deepLinkSosId;
+      }
+      _selectTab(targetTab, animate: false);
       await _bridge.consumeDeepLink();
       _handlingDeepLink = false;
     });
+  }
+
+  Widget _buildDrawer(BuildContext context, NativeSnapshot snap) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final textPrimary = dark ? ResQNetColors.darkTextPrimary : ResQNetColors.lightTextPrimary;
+    final textSecondary = dark ? ResQNetColors.darkTextSecondary : ResQNetColors.lightTextSecondary;
+    final hasAvatar = snap.profilePhotoPath.isNotEmpty && File(snap.profilePhotoPath).existsSync();
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 14, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                hasAvatar
+                    ? CircleAvatar(radius: 24, backgroundImage: FileImage(File(snap.profilePhotoPath)))
+                    : InitialsAvatar(name: snap.displayName, size: 48),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(snap.displayName,
+                          style: Theme.of(context).textTheme.titleMedium?.copyWith(color: textPrimary),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis),
+                      Text(snap.role,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: textSecondary)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'ID: ${snap.deviceId}',
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                CopyFeedbackButton(value: snap.deviceId, label: 'Copy ID', iconOnly: true),
+              ],
+            ),
+            const Divider(height: 24),
+            _DrawerItem(Icons.home_rounded, 'Home Overview', () => _selectTab(0)),
+            _DrawerItem(Icons.radar_rounded, 'Nearby & Community', () => _selectTab(1)),
+            _DrawerItem(Icons.chat_bubble_rounded, 'Encrypted Messages', () => _selectTab(2)),
+            _DrawerItem(Icons.map_rounded, 'Offline Disaster Map', () => _selectTab(3)),
+            _DrawerItem(Icons.person_rounded, 'Profile & Triage', () => _selectTab(4)),
+            _DrawerItem(Icons.auto_awesome_rounded, 'Gemini AI Guide', () => _openAiScreen(context, snap)),
+            const Divider(height: 24),
+            Row(
+              children: [
+                Icon(Icons.dark_mode_outlined, size: 20, color: textSecondary),
+                const SizedBox(width: 12),
+                Expanded(child: Text('Dark Mode', style: TextStyle(color: textPrimary, fontWeight: FontWeight.w500))),
+                BouncySwitch(
+                  value: snap.darkThemeEnabled,
+                  onChanged: _bridge.setDarkTheme,
+                  activeColor: Theme.of(context).colorScheme.primary,
+                ),
+              ],
+            ),
+            const Spacer(),
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.build_circle_outlined, color: textSecondary),
+              title: Text('Hardware Diagnostics', style: TextStyle(color: textSecondary, fontSize: 13)),
+              onTap: () {
+                setState(() => _drawerOpen = false);
+                _bridge.switchToComposeUi();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -165,7 +286,7 @@ class _ResQNetFlutterAppState extends State<ResQNetFlutterApp> {
                 return OnboardingFlowScreen(
                   snapshot: snap,
                   bridge: _bridge,
-                  onCompleted: () => setState(() => _tabIndex = 0),
+                  onCompleted: () => _selectTab(0, animate: false),
                 );
               }
 
@@ -173,18 +294,21 @@ class _ResQNetFlutterAppState extends State<ResQNetFlutterApp> {
                 HomeScreen(
                   snapshot: snap,
                   bridge: _bridge,
-                  onNavigateTab: (idx) => setState(() => _tabIndex = idx),
-                  onOpenAiAssistant: () => _openAiSheet(innerCtx, snap),
+                  onNavigateTab: _selectTab,
+                  onOpenAiAssistant: () => _openAiScreen(innerCtx, snap),
+                  onOpenDrawer: () => setState(() => _drawerOpen = true),
                   onOpenReportDetails: (sosId) => _openReportDetailSheet(innerCtx, snap, sosId),
                 ),
                 NearbyScreen(
                   snapshot: snap,
                   bridge: _bridge,
-                  onOpenChatPeer: (peerId, displayName) => setState(() {
-                    _selectedChatPeerId = peerId;
-                    _selectedChatPeerName = displayName;
-                    _tabIndex = 2;
-                  }),
+                  onOpenChatPeer: (peerId, displayName) {
+                    setState(() {
+                      _selectedChatPeerId = peerId;
+                      _selectedChatPeerName = displayName;
+                    });
+                    _selectTab(2);
+                  },
                 ),
                 ChatHubScreen(
                   snapshot: snap,
@@ -196,54 +320,149 @@ class _ResQNetFlutterAppState extends State<ResQNetFlutterApp> {
                 ProfileScreen(
                   snapshot: snap,
                   bridge: _bridge,
-                  onOpenAiAssistant: () => _openAiSheet(innerCtx, snap),
+                  onOpenAiAssistant: () => _openAiScreen(innerCtx, snap),
                   focusedSosId: _focusedSosId,
                 ),
               ];
 
-              return Scaffold(
-                body: SafeArea(
-                  child: IndexedStack(
-                    index: _tabIndex,
-                    children: pages,
-                  ),
+              final navDestinations = [
+                PillNavDestination(
+                  icon: Icons.home_outlined,
+                  selectedIcon: Icons.home_rounded,
+                  label: AppL10n.t(lang, 'tab_home'),
                 ),
-                bottomNavigationBar: NavigationBar(
-                  selectedIndex: _tabIndex,
-                  onDestinationSelected: (i) => setState(() => _tabIndex = i),
-                  destinations: [
-                    NavigationDestination(
-                      icon: const Icon(Icons.home_outlined),
-                      selectedIcon: const Icon(Icons.home_rounded),
-                      label: AppL10n.t(lang, 'tab_home'),
+                PillNavDestination(
+                  icon: Icons.radar_outlined,
+                  selectedIcon: Icons.radar_rounded,
+                  label: AppL10n.t(lang, 'tab_nearby'),
+                ),
+                PillNavDestination(
+                  icon: Icons.chat_bubble_outline_rounded,
+                  selectedIcon: Icons.chat_bubble_rounded,
+                  label: AppL10n.t(lang, 'tab_chat'),
+                ),
+                PillNavDestination(
+                  icon: Icons.map_outlined,
+                  selectedIcon: Icons.map_rounded,
+                  label: AppL10n.t(lang, 'tab_map'),
+                ),
+                PillNavDestination(
+                  icon: Icons.person_outline_rounded,
+                  selectedIcon: Icons.person_rounded,
+                  label: AppL10n.t(lang, 'tab_profile'),
+                ),
+              ];
+
+              final canPop = !_drawerOpen && !_fabOpen && _tabIndex == 0;
+
+              return PopScope(
+                canPop: canPop,
+                onPopInvokedWithResult: (didPop, _) {
+                  if (didPop) return;
+                  if (_drawerOpen) {
+                    setState(() => _drawerOpen = false);
+                  } else if (_fabOpen) {
+                    setState(() => _fabOpen = false);
+                  } else if (_tabIndex != 0) {
+                    _selectTab(0);
+                  }
+                },
+                child: PushOverDrawerHost(
+                  isOpen: _drawerOpen,
+                  onClose: () => setState(() => _drawerOpen = false),
+                  drawer: _buildDrawer(innerCtx, snap),
+                  child: Scaffold(
+                    extendBody: true,
+                    body: Stack(
+                      children: [
+                        PageView(
+                          controller: _pageCtrl,
+                          physics: _tabIndex == 3
+                              ? const NeverScrollableScrollPhysics()
+                              : const BouncingScrollPhysics(),
+                          onPageChanged: (i) {
+                            setState(() {
+                              _tabIndex = i;
+                              _fabOpen = false;
+                            });
+                          },
+                          children: pages,
+                        ),
+                        if (_tabIndex == 0)
+                          Positioned.fill(
+                            child: ExpandableActionMenu(
+                              open: _fabOpen,
+                              onToggle: () => setState(() => _fabOpen = !_fabOpen),
+                              items: [
+                                ExpandableActionItem(
+                                  icon: Icons.emergency_share_rounded,
+                                  label: 'SOS Emergency',
+                                  color: ResQNetColors.emergencyRed,
+                                  onTap: () => HomeScreen.showSosComposer(innerCtx, _bridge, lang),
+                                ),
+                                ExpandableActionItem(
+                                  icon: Icons.wifi_tethering_rounded,
+                                  label: 'Wi-Fi Direct Alert',
+                                  color: ResQNetColors.directAmber,
+                                  onTap: () => HomeScreen.showWifiDirectEmergency(innerCtx, snap, _bridge),
+                                ),
+                                ExpandableActionItem(
+                                  icon: Icons.verified_user_rounded,
+                                  label: 'I Am Safe',
+                                  color: ResQNetColors.safeGreen,
+                                  onTap: () {
+                                    _bridge.sendSafeCheckIn(AppL10n.t(lang, 'tpl_safe'));
+                                    ScaffoldMessenger.of(innerCtx).showSnackBar(
+                                      const SnackBar(content: Text('I AM SAFE broadcast over community mesh.')),
+                                    );
+                                  },
+                                ),
+                                ExpandableActionItem(
+                                  icon: Icons.auto_awesome_rounded,
+                                  label: 'Gemini AI Guide',
+                                  color: ResQNetColors.cobalt,
+                                  onTap: () => _openAiScreen(innerCtx, snap),
+                                ),
+                              ],
+                            ),
+                          ),
+                        Align(
+                          alignment: Alignment.bottomCenter,
+                          child: FloatingPillNavBar(
+                            selectedIndex: _tabIndex,
+                            onDestinationSelected: _selectTab,
+                            destinations: navDestinations,
+                          ),
+                        ),
+                      ],
                     ),
-                    NavigationDestination(
-                      icon: const Icon(Icons.radar_outlined),
-                      selectedIcon: const Icon(Icons.radar_rounded),
-                      label: AppL10n.t(lang, 'tab_nearby'),
-                    ),
-                    NavigationDestination(
-                      icon: const Icon(Icons.chat_bubble_outline_rounded),
-                      selectedIcon: const Icon(Icons.chat_bubble_rounded),
-                      label: AppL10n.t(lang, 'tab_chat'),
-                    ),
-                    NavigationDestination(
-                      icon: const Icon(Icons.map_outlined),
-                      selectedIcon: const Icon(Icons.map_rounded),
-                      label: AppL10n.t(lang, 'tab_map'),
-                    ),
-                    NavigationDestination(
-                      icon: const Icon(Icons.person_outline_rounded),
-                      selectedIcon: const Icon(Icons.person_rounded),
-                      label: AppL10n.t(lang, 'tab_profile'),
-                    ),
-                  ],
+                  ),
                 ),
               );
             },
           ),
         );
       },
+    );
+  }
+}
+
+class _DrawerItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _DrawerItem(this.icon, this.label, this.onTap);
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      leading: Icon(icon, size: 20, color: Theme.of(context).colorScheme.primary),
+      title: Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+      onTap: onTap,
     );
   }
 }

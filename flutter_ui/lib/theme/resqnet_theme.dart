@@ -58,7 +58,17 @@ class ResQNetMotion {
   static const Duration quick = Duration(milliseconds: 140);
   static const Duration normal = Duration(milliseconds: 220);
   static const Duration smooth = Duration(milliseconds: 300);
+  static const Duration gentle = Duration(milliseconds: 380);
   static const Curve easeOut = Curves.easeOutCubic;
+  static const Curve springSoft = Curves.easeOutBack;
+
+  static Duration of(BuildContext context, Duration base) {
+    final reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return reduced ? Duration.zero : base;
+  }
+
+  static bool isReduced(BuildContext context) =>
+      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 }
 
 class ResQNetThemeData {
