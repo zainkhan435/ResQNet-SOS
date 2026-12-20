@@ -52,7 +52,7 @@ public class GeminiAiProvider implements AiProvider {
         if (!isConfigured()) {
             throw new IllegalStateException("GEMINI_API_KEY not configured on backend");
         }
-        String model = (props.geminiModel() == null || props.geminiModel().isBlank()) ? "gemini-2.5-flash" : props.geminiModel();
+        String model = (props.geminiModel() == null || props.geminiModel().isBlank()) ? "gemini-3.5-flash-lite" : props.geminiModel();
         String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + apiKey();
 
         Map<String, Object> body = Map.of(
@@ -80,7 +80,7 @@ public class GeminiAiProvider implements AiProvider {
         if (!isConfigured()) {
             throw new IllegalStateException("GEMINI_API_KEY not configured on backend");
         }
-        String model = (props.geminiModel() == null || props.geminiModel().isBlank()) ? "gemini-2.5-flash" : props.geminiModel();
+        String model = (props.geminiModel() == null || props.geminiModel().isBlank()) ? "gemini-3.5-flash-lite" : props.geminiModel();
         String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + apiKey();
         String safeMime = (mimeType == null || mimeType.isBlank()) ? "audio/mp4" : mimeType;
         String prompt = "Transcribe this emergency voice note verbatim" +
