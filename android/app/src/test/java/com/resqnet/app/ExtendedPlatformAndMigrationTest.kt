@@ -291,4 +291,22 @@ class ExtendedPlatformAndMigrationTest {
         migratedDb.close()
         dbFile.delete()
     }
+
+    @Test
+    fun appPreferencesPersistOnboardingPhotoPresenceAndLastKnownLocation() {
+        prefs.completeOnboarding(displayName = "Zain Rescue")
+        prefs.setProfilePhotoPath("/storage/emulated/0/ResQNet/avatar.jpg")
+        prefs.recordPresenceRefresh(1_765_500_000_000L)
+        prefs.recordLastKnownLocation(lat = 24.8607, lng = 67.0011, accuracy = 7.5f, atMs = 1_765_500_001_000L)
+
+        val reloaded = AppPreferences(context).settings.value
+        assertTrue(reloaded.onboardingCompleted)
+        assertEquals("Zain Rescue", reloaded.displayName)
+        assertEquals("/storage/emulated/0/ResQNet/avatar.jpg", reloaded.profilePhotoPath)
+        assertEquals(1_765_500_000_000L, reloaded.lastPresenceRefreshMs)
+        assertEquals(24.8607, reloaded.lastKnownLat!!, 0.0005)
+        assertEquals(67.0011, reloaded.lastKnownLng!!, 0.0005)
+        assertEquals(7.5f, reloaded.lastKnownAccuracy!!, 0.01f)
+        assertEquals(1_765_500_001_000L, reloaded.lastKnownLocAtMs)
+    }
 }

@@ -410,6 +410,7 @@ class TcpTransportEngine(
 
             MessageType.SOS,
             MessageType.ACK,
+            MessageType.WIFI_DIRECT_EMERGENCY,
             MessageType.CHAT_DIRECT,
             MessageType.CHAT_GROUP,
             MessageType.SAFE_CHECKIN,

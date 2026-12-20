@@ -20,7 +20,10 @@ import androidx.core.app.NotificationCompat
 import com.resqnet.app.MainActivity
 import com.resqnet.app.R
 import com.resqnet.app.ResQNetApplication
+import com.resqnet.app.ResQNetFlutterActivity
+import com.resqnet.app.data.local.ChatMessageEntity
 import com.resqnet.app.data.local.SosEntity
+import com.resqnet.app.domain.model.AckStatus
 import com.resqnet.app.domain.model.BleEmergencyBeaconCodec
 import com.resqnet.app.domain.model.BleEmergencyDetection
 import com.resqnet.app.domain.model.SeverityCalculator
@@ -93,6 +96,15 @@ class ResQNetMeshService : Service() {
             }
         }
 
+        serviceScope.launch {
+            repo.incomingNormalMessages.collect { msg ->
+                val cfg = app.container.preferences.settings.value
+                if (cfg.notificationsEnabled) {
+                    showNormalMessageNotification(msg)
+                }
+            }
+        }
+
         // Disaster Mode adaptive heartbeat + missing device monitor loop
         serviceScope.launch {
             while (true) {
@@ -121,6 +133,18 @@ class ResQNetMeshService : Service() {
             val sosId = intent.getStringExtra(MainActivity.EXTRA_SOS_ID)
             val beaconTag = intent.getStringExtra(MainActivity.EXTRA_BEACON_TAG)
             silenceEmergencyAlert(sosId, beaconTag)
+            return START_STICKY
+        }
+        if (action == ACTION_ACKNOWLEDGE_SOS) {
+            val sosId = intent.getStringExtra(MainActivity.EXTRA_SOS_ID)
+            val beaconTag = intent.getStringExtra(MainActivity.EXTRA_BEACON_TAG)
+            silenceEmergencyAlert(sosId, beaconTag)
+            if (!sosId.isNullOrBlank()) {
+                val repo = (application as? ResQNetApplication)?.container?.repository
+                serviceScope.launch {
+                    repo?.sendAcknowledgement(sosId, AckStatus.RESPONDER_ACK, "Acknowledged from alert")
+                }
+            }
             return START_STICKY
         }
         val app = application as? ResQNetApplication
@@ -204,9 +228,19 @@ class ResQNetMeshService : Service() {
             description = "Confirmation notification when the full SOS message is saved locally"
         }
 
+        val normalMsgChannel = NotificationChannel(
+            NORMAL_MESSAGE_CHANNEL_ID,
+            "ResQNet Messages & Wi-Fi Direct",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Normal message & Wi-Fi Direct emergency text notifications without SOS alarm vibration"
+            enableVibration(false)
+        }
+
         mgr.createNotificationChannel(meshChannel)
         mgr.createNotificationChannel(bleAlertChannel)
         mgr.createNotificationChannel(softReceivedChannel)
+        mgr.createNotificationChannel(normalMsgChannel)
     }
 
     private fun showBleEmergencyAlertNotification(detection: BleEmergencyDetection) {
@@ -214,7 +248,7 @@ class ResQNetMeshService : Service() {
         if (silencedKeys.contains(key) || !notifiedKeys.add(key)) {
             return
         }
-        val tapIntent = Intent(this, MainActivity::class.java).apply {
+        val tapIntent = Intent(this, ResQNetFlutterActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(MainActivity.EXTRA_OPEN_EMERGENCY_RECEIVE, true)
             putExtra(MainActivity.EXTRA_BEACON_TAG, detection.beaconTagHex)
@@ -278,7 +312,7 @@ class ResQNetMeshService : Service() {
         if (sos.alertSilenced || silencedKeys.contains("SOS:${sos.id}") || !notifiedKeys.add("SOS:${sos.id}")) {
             return
         }
-        val tapIntent = Intent(this, MainActivity::class.java).apply {
+        val tapIntent = Intent(this, ResQNetFlutterActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(MainActivity.EXTRA_SOS_ID, sos.id)
         }
@@ -286,6 +320,17 @@ class ResQNetMeshService : Service() {
             this,
             sos.id.hashCode(),
             tapIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val ackServiceIntent = Intent(this, ResQNetMeshService::class.java).apply {
+            action = ACTION_ACKNOWLEDGE_SOS
+            putExtra(MainActivity.EXTRA_SOS_ID, sos.id)
+            putExtra(MainActivity.EXTRA_BEACON_TAG, BleEmergencyBeaconCodec.deriveBeaconTagHex(sos.id))
+        }
+        val ackPending = PendingIntent.getService(
+            this,
+            (sos.id.hashCode() xor 0x5A5A),
+            ackServiceIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val channelId = if (quietUpdate) COMPLETE_SOS_CHANNEL_ID else BLE_ALERT_CHANNEL_ID
@@ -305,11 +350,44 @@ class ResQNetMeshService : Service() {
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setSilent(quietUpdate)
+            .addAction(0, "Acknowledge & Silence", ackPending)
             .setContentIntent(openAppIntent)
             .build()
 
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         mgr.notify(ALERT_NOTIFICATION_BASE_ID + (sos.id.hashCode() and 0x7FFF), notif)
+    }
+
+    private fun showNormalMessageNotification(msg: ChatMessageEntity) {
+        if (!notifiedKeys.add("MSG:${msg.messageId}")) return
+        val tapIntent = Intent(this, ResQNetFlutterActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_OPEN_TAB, 2)
+        }
+        val openPending = PendingIntent.getActivity(
+            this,
+            msg.messageId.hashCode(),
+            tapIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val isWifiEmergency = msg.channelType == "WIFI_DIRECT_EMERGENCY"
+        val title = if (isWifiEmergency) {
+            "Wi-Fi Direct Emergency • ${msg.senderName ?: msg.senderDeviceId}"
+        } else {
+            "New Offline Message • ${msg.senderName ?: msg.senderDeviceId}"
+        }
+        val body = msg.textBody?.takeIf { it.isNotBlank() } ?: "Received ${msg.contentType.lowercase()}"
+        val notif = NotificationCompat.Builder(this, NORMAL_MESSAGE_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .setContentIntent(openPending)
+            .build()
+        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        mgr.notify(MSG_NOTIFICATION_BASE_ID + (msg.messageId.hashCode() and 0x7FFF), notif)
     }
 
     private fun showMissingDeviceNotification(deviceId: String, displayName: String, lat: Double?, lng: Double?) {
@@ -341,7 +419,7 @@ class ResQNetMeshService : Service() {
         val openAppIntent = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java),
+            Intent(this, ResQNetFlutterActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val statusText = when {
@@ -371,11 +449,15 @@ class ResQNetMeshService : Service() {
         const val CHANNEL_ID = "resqnet_mesh_channel"
         const val BLE_ALERT_CHANNEL_ID = "resqnet_emergency_beacon_channel_v2"
         const val COMPLETE_SOS_CHANNEL_ID = "resqnet_complete_sos_channel"
+        const val NORMAL_MESSAGE_CHANNEL_ID = "resqnet_normal_messages_channel"
         const val NOTIFICATION_ID = 4101
         const val ALERT_NOTIFICATION_BASE_ID = 4200
         const val BLE_NOTIFICATION_BASE_ID = 4500
         const val MISSING_NOTIFICATION_BASE_ID = 4700
+        const val MSG_NOTIFICATION_BASE_ID = 4900
         const val ACTION_SILENCE_ALERT = "com.resqnet.app.ACTION_SILENCE_ALERT"
+        const val ACTION_ACKNOWLEDGE_SOS = "com.resqnet.app.ACTION_ACKNOWLEDGE_SOS"
+        const val EXTRA_OPEN_TAB = "extra_open_tab"
 
         fun start(context: Context) {
             val intent = Intent(context, ResQNetMeshService::class.java)

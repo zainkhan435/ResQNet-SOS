@@ -33,9 +33,16 @@ data class UserSettings(
     val preferredLanguage: String = "en",
     val disasterModeEnabled: Boolean = false,
     val darkThemeEnabled: Boolean = false,
-    val springBootApiUrl: String = ""
+    val springBootApiUrl: String = "",
+    val profilePhotoPath: String = "",
+    val lastPresenceRefreshMs: Long = 0L,
+    val lastKnownLat: Double? = null,
+    val lastKnownLng: Double? = null,
+    val lastKnownAccuracy: Float? = null,
+    val lastKnownLocAtMs: Long = 0L
 ) {
     val isSignedIn: Boolean get() = cognitoIdToken.isNotBlank()
+    val authMode: String get() = if (isSignedIn) "COGNITO" else "OFFLINE_FALLBACK"
 }
 
 class AppPreferences(context: Context) {
@@ -80,8 +87,44 @@ class AppPreferences(context: Context) {
             preferredLanguage = prefs.getString(KEY_PREFERRED_LANG, "en") ?: "en",
             disasterModeEnabled = prefs.getBoolean(KEY_DISASTER_MODE, false),
             darkThemeEnabled = prefs.getBoolean(KEY_DARK_THEME, false),
-            springBootApiUrl = prefs.getString(KEY_SPRING_BOOT_URL, "") ?: ""
+            springBootApiUrl = prefs.getString(KEY_SPRING_BOOT_URL, "") ?: "",
+            profilePhotoPath = prefs.getString(KEY_PROFILE_PHOTO, "") ?: "",
+            lastPresenceRefreshMs = prefs.getLong(KEY_PRESENCE_MS, 0L),
+            lastKnownLat = if (prefs.contains(KEY_LAST_LAT)) prefs.getFloat(KEY_LAST_LAT, 0f).toDouble() else null,
+            lastKnownLng = if (prefs.contains(KEY_LAST_LNG)) prefs.getFloat(KEY_LAST_LNG, 0f).toDouble() else null,
+            lastKnownAccuracy = if (prefs.contains(KEY_LAST_ACC)) prefs.getFloat(KEY_LAST_ACC, 0f) else null,
+            lastKnownLocAtMs = prefs.getLong(KEY_LAST_LOC_MS, 0L)
         )
+    }
+
+    fun completeOnboarding(displayName: String? = null) {
+        prefs.edit().apply {
+            putBoolean(KEY_ONBOARDING, true)
+            if (!displayName.isNullOrBlank()) {
+                putString(KEY_DISPLAY_NAME, displayName.trim().take(64))
+            }
+        }.apply()
+        _settings.value = loadSettings()
+    }
+
+    fun setProfilePhotoPath(path: String) {
+        prefs.edit().putString(KEY_PROFILE_PHOTO, path.trim()).apply()
+        _settings.value = loadSettings()
+    }
+
+    fun recordPresenceRefresh(nowMs: Long = System.currentTimeMillis()) {
+        prefs.edit().putLong(KEY_PRESENCE_MS, nowMs).apply()
+        _settings.value = loadSettings()
+    }
+
+    fun recordLastKnownLocation(lat: Double, lng: Double, accuracy: Float?, atMs: Long) {
+        prefs.edit().apply {
+            putFloat(KEY_LAST_LAT, lat.toFloat())
+            putFloat(KEY_LAST_LNG, lng.toFloat())
+            if (accuracy != null) putFloat(KEY_LAST_ACC, accuracy)
+            putLong(KEY_LAST_LOC_MS, atMs)
+        }.apply()
+        _settings.value = loadSettings()
     }
 
     fun setRole(role: UserRole, markOnboarded: Boolean = true) {
@@ -192,5 +235,11 @@ class AppPreferences(context: Context) {
         const val KEY_DISASTER_MODE = "disaster_mode"
         const val KEY_DARK_THEME = "dark_theme"
         const val KEY_SPRING_BOOT_URL = "spring_boot_api_url"
+        const val KEY_PROFILE_PHOTO = "profile_photo_path"
+        const val KEY_PRESENCE_MS = "last_presence_refresh_ms"
+        const val KEY_LAST_LAT = "last_known_lat"
+        const val KEY_LAST_LNG = "last_known_lng"
+        const val KEY_LAST_ACC = "last_known_acc"
+        const val KEY_LAST_LOC_MS = "last_known_loc_ms"
     }
 }

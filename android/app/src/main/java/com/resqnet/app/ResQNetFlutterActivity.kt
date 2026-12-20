@@ -2,13 +2,18 @@ package com.resqnet.app
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.resqnet.app.data.network.BleDiscoveryManager
+import com.resqnet.app.data.network.ResQNetMeshService
+import com.resqnet.app.data.network.WifiDirectManager
 import com.resqnet.app.flutter.FlutterMediaActivityHost
 import com.resqnet.app.flutter.FlutterNativeBridge
 import com.resqnet.app.ui.viewmodel.ResQNetViewModel
@@ -20,9 +25,9 @@ import java.io.File
 import java.util.UUID
 
 /**
- * Hosts the modernised Flutter Material 3 UI module seamlessly inside the existing
- * Kotlin Android application via Flutter's official Add-to-App architecture, reusing
- * a pre-warmed cached FlutterEngine and native platform channel bridge.
+ * Primary launcher activity hosting ResQNet's modernised Flutter UI module seamlessly
+ * inside the Kotlin Android host application, starting background mesh services and
+ * forwarding runtime permissions & notification deep-links into the platform bridge.
  */
 class ResQNetFlutterActivity : FlutterFragmentActivity(), FlutterMediaActivityHost {
 
@@ -30,6 +35,9 @@ class ResQNetFlutterActivity : FlutterFragmentActivity(), FlutterMediaActivityHo
     private var pendingPhotoCallback: ((String?) -> Unit)? = null
     private var pendingCameraFile: File? = null
     private var pendingPermissionPurpose: String = "MEDIA"
+    private var nativeBridge: FlutterNativeBridge? = null
+    private var pendingDeepLinkTab: Int? = null
+    private var pendingDeepLinkSosId: String? = null
 
     private lateinit var permissionLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var takePictureLauncher: ActivityResultLauncher<Uri>
@@ -39,12 +47,12 @@ class ResQNetFlutterActivity : FlutterFragmentActivity(), FlutterMediaActivityHo
         permissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
         ) { results ->
-            val granted = if (pendingPermissionPurpose == "CAMERA") {
-                results[Manifest.permission.CAMERA] == true
-            } else if (pendingPermissionPurpose == "AUDIO") {
-                results[Manifest.permission.RECORD_AUDIO] == true
-            } else {
-                results.values.all { it }
+            val app = application as? ResQNetApplication
+            app?.container?.meshController?.refreshEnvironmentState()
+            val granted = when (pendingPermissionPurpose) {
+                "CAMERA" -> results[Manifest.permission.CAMERA] == true
+                "AUDIO" -> results[Manifest.permission.RECORD_AUDIO] == true
+                else -> results.values.all { it }
             }
             pendingPermCallback?.invoke(granted)
             pendingPermCallback = null
@@ -67,6 +75,45 @@ class ResQNetFlutterActivity : FlutterFragmentActivity(), FlutterMediaActivityHo
         }
 
         super.onCreate(savedInstanceState)
+        runCatching { ResQNetMeshService.start(this) }
+        handleNotificationIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (application as? ResQNetApplication)?.container?.meshController?.refreshEnvironmentState()
+        nativeBridge?.refreshStream()
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        if (intent == null) return
+        val tappedSosId = intent.getStringExtra(MainActivity.EXTRA_SOS_ID)
+        val tappedBeacon = intent.getStringExtra(MainActivity.EXTRA_BEACON_TAG)
+        if (!tappedSosId.isNullOrBlank() || !tappedBeacon.isNullOrBlank()) {
+            ResQNetMeshService.silenceAlert(this, tappedSosId, tappedBeacon)
+        }
+        if (intent.getBooleanExtra(MainActivity.EXTRA_OPEN_EMERGENCY_RECEIVE, false)) {
+            (application as? ResQNetApplication)?.container?.meshController?.triggerReceiveAfterNotificationTap()
+            pendingDeepLinkTab = 1
+            intent.removeExtra(MainActivity.EXTRA_OPEN_EMERGENCY_RECEIVE)
+        }
+        if (!tappedSosId.isNullOrBlank()) {
+            pendingDeepLinkSosId = tappedSosId
+            pendingDeepLinkTab = 0
+            intent.removeExtra(MainActivity.EXTRA_SOS_ID)
+        }
+        val explicitTab = intent.getIntExtra(ResQNetMeshService.EXTRA_OPEN_TAB, -1)
+        if (explicitTab >= 0) {
+            pendingDeepLinkTab = explicitTab
+            intent.removeExtra(ResQNetMeshService.EXTRA_OPEN_TAB)
+        }
+        nativeBridge?.pushDeepLink(pendingDeepLinkTab, pendingDeepLinkSosId)
     }
 
     override fun provideFlutterEngine(context: Context): FlutterEngine {
@@ -87,11 +134,16 @@ class ResQNetFlutterActivity : FlutterFragmentActivity(), FlutterMediaActivityHo
             this,
             androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(app)
         )[ResQNetViewModel::class.java]
-        FlutterNativeBridge(
+        val bridge = FlutterNativeBridge(
             context = applicationContext,
             viewModelProvider = { vm },
             mediaHost = this
-        ).attachToEngine(flutterEngine)
+        )
+        nativeBridge = bridge
+        bridge.attachToEngine(flutterEngine)
+        if (pendingDeepLinkTab != null || pendingDeepLinkSosId != null) {
+            bridge.pushDeepLink(pendingDeepLinkTab, pendingDeepLinkSosId)
+        }
     }
 
     override fun ensureAudioPermission(onResult: (Boolean) -> Unit) {
@@ -116,6 +168,28 @@ class ResQNetFlutterActivity : FlutterFragmentActivity(), FlutterMediaActivityHo
         pendingPermissionPurpose = "CAMERA"
         pendingPermCallback = onResult
         permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+    }
+
+    override fun requestAllConnectivityPermissions(onResult: (Boolean) -> Unit) {
+        val missing = (WifiDirectManager.missingRecommendedPermissions(this) +
+            BleDiscoveryManager.missingBlePermissions(this)).distinct()
+        if (missing.isEmpty()) {
+            (application as? ResQNetApplication)?.container?.meshController?.refreshEnvironmentState()
+            onResult(true)
+            return
+        }
+        pendingPermissionPurpose = "CONNECTIVITY"
+        pendingPermCallback = onResult
+        permissionLauncher.launch(missing.toTypedArray())
+    }
+
+    override fun openSystemSettings(action: String) {
+        val intent = Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        runCatching { startActivity(intent) }.onFailure {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+            }
+        }
     }
 
     override fun launchCameraCapture(onResult: (String?) -> Unit) {

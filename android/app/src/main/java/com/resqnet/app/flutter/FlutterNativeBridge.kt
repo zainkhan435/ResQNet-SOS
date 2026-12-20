@@ -1,7 +1,11 @@
 package com.resqnet.app.flutter
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.Settings
+import androidx.core.content.ContextCompat
 import com.resqnet.app.MainActivity
 import com.resqnet.app.ai.MultilingualEmergencyCatalog
 import com.resqnet.app.ai.OfflineAiEngine
@@ -32,6 +36,8 @@ import kotlinx.serialization.json.put
 interface FlutterMediaActivityHost {
     fun ensureAudioPermission(onResult: (Boolean) -> Unit)
     fun ensureCameraPermission(onResult: (Boolean) -> Unit)
+    fun requestAllConnectivityPermissions(onResult: (Boolean) -> Unit)
+    fun openSystemSettings(action: String)
     fun launchCameraCapture(onResult: (String?) -> Unit)
     fun launchGalleryPicker(onResult: (String?) -> Unit)
 }
@@ -51,6 +57,21 @@ class FlutterNativeBridge(
     private val mbTilesManager = MbTilesManager(context)
     private var eventSink: EventChannel.EventSink? = null
     private var streamJob: Job? = null
+    private var pendingDeepLinkTab: Int? = null
+    private var pendingDeepLinkSosId: String? = null
+
+    fun pushDeepLink(tabIndex: Int?, sosId: String?) {
+        if (tabIndex == null && sosId == null) return
+        pendingDeepLinkTab = tabIndex
+        pendingDeepLinkSosId = sosId
+        startObservingNativeState()
+    }
+
+    fun refreshStream() {
+        if (eventSink != null) {
+            startObservingNativeState()
+        }
+    }
 
     fun attachToEngine(engine: FlutterEngine) {
         MethodChannel(engine.dartExecutor.binaryMessenger, METHOD_CHANNEL)
@@ -96,30 +117,86 @@ class FlutterNativeBridge(
         ) { heartbeats, card, locations ->
             TelemetrySnapshot(heartbeats, card, locations)
         }
+        val extraFlow = combine(
+            vm.authStatusMessage,
+            vm.lastSyncSummary,
+            vm.isSyncingNow
+        ) { authMsg, syncSummary, syncing ->
+            Triple(authMsg, syncSummary, syncing)
+        }
         streamJob = scope.launch {
-            combine(coreFlow, messagingFlow, telemetryFlow) { core, msg, tel ->
+            combine(coreFlow, messagingFlow, telemetryFlow, extraFlow) { core, msg, tel, extra ->
                 val settings = core.settings
                 val transport = core.transport
                 val reports = core.reports
                 val online = core.online
+                val hasCameraPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+                val hasMicPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
                 buildJsonObject {
                     put("deviceId", settings.deviceId)
                     put("displayName", settings.displayName)
                     put("role", settings.role.name)
+                    put("onboardingCompleted", settings.onboardingCompleted)
+                    put("isSignedIn", settings.isSignedIn)
+                    put("authMode", settings.authMode)
+                    put("cognitoEmail", settings.cognitoEmail)
+                    put("cognitoConfigured", settings.cloudApiUrl.isNotBlank() || settings.cognitoClientId.isNotBlank())
+                    put("profilePhotoPath", settings.profilePhotoPath)
+                    put("authStatusMessage", extra.first)
+                    put("lastSyncSummary", extra.second)
+                    put("isSyncingNow", extra.third)
+                    put("lastPresenceRefreshMs", settings.lastPresenceRefreshMs)
+                    put("currentLat", settings.lastKnownLat)
+                    put("currentLng", settings.lastKnownLng)
+                    put("currentLocAcc", settings.lastKnownAccuracy)
+                    put("currentLocAtMs", settings.lastKnownLocAtMs)
                     put("disasterModeEnabled", settings.disasterModeEnabled)
                     put("darkThemeEnabled", settings.darkThemeEnabled)
+                    put("autoForwardEnabled", settings.autoForwardEnabled)
+                    put("autoCloudSyncEnabled", settings.autoCloudSyncEnabled)
+                    put("notificationsEnabled", settings.notificationsEnabled)
                     put("preferredLanguage", settings.preferredLanguage)
                     put("cloudApiUrl", settings.cloudApiUrl)
                     put("springBootApiUrl", settings.springBootApiUrl)
                     put("isOnline", online)
                     put("isWifiEnabled", transport.isWifiAdapterEnabled)
                     put("isBluetoothEnabled", transport.isBluetoothEnabled)
+                    put("isLocationServiceEnabled", transport.isLocationServiceEnabled)
+                    put("hasP2pPermissions", transport.hasP2pPermissions)
+                    put("hasBlePermissions", transport.hasBlePermissions)
+                    put("hasLocationPermission", transport.hasLocationPermission)
+                    put("hasNotificationPermission", transport.hasNotificationPermission)
+                    put("hasCameraPermission", hasCameraPerm)
+                    put("hasMicPermission", hasMicPerm)
+                    put("isBatteryOptimizationIgnored", transport.isBatteryOptimizationIgnored)
                     put("isBleScanning", transport.isBleScanning)
                     put("isBleAdvertising", transport.isBleAdvertising)
+                    put("isDiscovering", transport.isDiscovering)
+                    put("discoveryStatus", transport.discoveryStatus.name)
+                    put("thisDeviceName", transport.thisDeviceName)
+                    put("lastTransportError", transport.lastError)
                     put("isGroupFormed", transport.isGroupFormed)
                     put("tcpPeersCount", transport.tcpConnectedPeers.size)
+                    put("tcpConnectedPeers", buildJsonArray {
+                        transport.tcpConnectedPeers.forEach { p ->
+                            add(buildJsonObject {
+                                put("socketId", p.socketId)
+                                put("remoteIp", p.remoteIp)
+                                put("deviceId", p.deviceId)
+                                put("displayName", p.displayName)
+                                put("connectedAtMs", p.connectedAtMs)
+                            })
+                        }
+                    })
+                    put("packetsSent", transport.packetsSent)
+                    put("packetsReceived", transport.packetsReceived)
+                    put("packetsForwarded", transport.packetsForwarded)
                     put("blePeersCount", transport.blePeers.size)
                     put("bleEmergencyCount", transport.bleDetectedBeacons.size)
+                    put("deepLinkTab", pendingDeepLinkTab)
+                    put("deepLinkSosId", pendingDeepLinkSosId)
                     put("ownKeyFingerprint", com.resqnet.app.security.OfflineSecurityManager.getOwnKeyTag())
                     put("peerPins", buildJsonArray {
                         com.resqnet.app.security.OfflineSecurityManager.getPinnedPeerSafetyEntries().forEach { pin ->
@@ -153,6 +230,33 @@ class FlutterNativeBridge(
                                 put("localAttachmentUri", r.localAttachmentUri)
                                 put("claimedByResponderName", r.claimedByResponderName)
                                 put("responderClaimStatus", r.responderClaimStatus)
+                                put("isMine", r.isMine)
+                                put("hopCount", r.hopCount)
+                                put("ttl", r.ttl)
+                                put("forwardedThroughRelay", r.forwardedThroughRelay)
+                                put("notificationState", r.notificationState.name)
+                                put("reachedDevices", buildJsonArray {
+                                    r.reachedDevicesList().forEach { d -> add(kotlinx.serialization.json.JsonPrimitive(d)) }
+                                })
+                                put("relayPath", buildJsonArray {
+                                    r.relayPathList().forEach { d -> add(kotlinx.serialization.json.JsonPrimitive(d)) }
+                                })
+                            })
+                        }
+                    })
+                    put("bleBeacons", buildJsonArray {
+                        transport.bleDetectedBeacons.forEach { d ->
+                            add(buildJsonObject {
+                                put("beaconTagHex", d.beaconTagHex)
+                                put("deviceAddress", d.deviceAddress)
+                                put("senderTag", d.senderTag)
+                                put("category", d.category.name)
+                                put("priority", d.priority)
+                                put("ttl", d.ttl)
+                                put("isRelayed", d.isRelayed)
+                                put("rssi", d.rssi)
+                                put("detectedAtMs", d.detectedAtMs)
+                                put("matchedDeviceName", d.matchedDeviceName)
                             })
                         }
                     })
@@ -464,7 +568,16 @@ class FlutterNativeBridge(
                     result.success(mapOf("ok" to false, "error" to "Gallery host unavailable"))
                 } else {
                     host.launchGalleryPicker { uriStr ->
-                        result.success(mapOf("ok" to (uriStr != null), "path" to uriStr))
+                        if (uriStr.isNullOrBlank()) {
+                            result.success(mapOf("ok" to false))
+                        } else {
+                            scope.launch(Dispatchers.IO) {
+                                val cachedPath = vm.prepareLocalPhotoFile(uriStr) ?: uriStr
+                                scope.launch(Dispatchers.Main.immediate) {
+                                    result.success(mapOf("ok" to true, "path" to cachedPath))
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -491,8 +604,151 @@ class FlutterNativeBridge(
                 result.success(true)
             }
 
+            "pauseVoiceNote" -> {
+                result.success(vm.pauseAudio())
+            }
+
+            "resumeVoiceNote" -> {
+                result.success(vm.resumeAudio())
+            }
+
+            "getAudioStatus" -> {
+                result.success(vm.getAudioPlaybackStatus())
+            }
+
+            "getRecordingAmplitude" -> {
+                result.success(vm.getRecordingAmplitude().toDouble())
+            }
+
             "stopVoiceNote" -> {
                 vm.stopAudio()
+                result.success(true)
+            }
+
+            "sendWifiDirectEmergency" -> {
+                val recipientId = call.argument<String>("recipientId")
+                val text = call.argument<String>("text").orEmpty()
+                val includeLoc = call.argument<Boolean>("includeLocation") ?: true
+                vm.sendWifiDirectEmergencyMessage(recipientId, text, includeLoc) { msgId ->
+                    result.success(mapOf("ok" to (msgId != null), "messageId" to msgId))
+                }
+            }
+
+            "markConversationRead" -> {
+                val convId = call.argument<String>("conversationId").orEmpty()
+                if (convId.isNotEmpty()) vm.markConversationRead(convId)
+                result.success(true)
+            }
+
+            "completeOnboarding" -> {
+                val name = call.argument<String>("displayName")
+                vm.completeOnboarding(name)
+                result.success(true)
+            }
+
+            "saveProfilePhoto" -> {
+                val path = call.argument<String>("path").orEmpty()
+                vm.setProfilePhotoPath(path)
+                result.success(true)
+            }
+
+            "updateProfileQuick" -> {
+                val cur = vm.settings.value
+                val name = call.argument<String>("displayName") ?: cur.displayName
+                val roleStr = call.argument<String>("role") ?: cur.role.name
+                val autoFwd = call.argument<Boolean>("autoForward") ?: cur.autoForwardEnabled
+                val ttl = call.argument<Int>("ttl") ?: cur.defaultTtl
+                val autoSync = call.argument<Boolean>("autoCloudSync") ?: cur.autoCloudSyncEnabled
+                val ble = call.argument<Boolean>("bleEnabled") ?: cur.bleDiscoveryEnabled
+                val notif = call.argument<Boolean>("notificationsEnabled") ?: cur.notificationsEnabled
+                vm.updateProfileQuick(name, UserRole.fromString(roleStr), autoFwd, ttl, autoSync, ble, notif)
+                result.success(true)
+            }
+
+            "signUpCognito" -> {
+                val email = call.argument<String>("email").orEmpty()
+                val pass = call.argument<String>("password").orEmpty()
+                vm.signUpCognito(email, pass)
+                result.success(true)
+            }
+
+            "confirmCognito" -> {
+                val email = call.argument<String>("email").orEmpty()
+                val code = call.argument<String>("code").orEmpty()
+                vm.confirmCognito(email, code)
+                result.success(true)
+            }
+
+            "signInCognito" -> {
+                val email = call.argument<String>("email").orEmpty()
+                val pass = call.argument<String>("password").orEmpty()
+                vm.signInCognito(email, pass)
+                result.success(true)
+            }
+
+            "signOutCognito" -> {
+                vm.signOutCognito()
+                result.success(true)
+            }
+
+            "requestAllConnectivityPermissions" -> {
+                val host = mediaHost
+                if (host == null) {
+                    result.success(false)
+                } else {
+                    host.requestAllConnectivityPermissions { granted -> result.success(granted) }
+                }
+            }
+
+            "openWifiSettings" -> {
+                mediaHost?.openSystemSettings(Settings.ACTION_WIFI_SETTINGS)
+                result.success(true)
+            }
+
+            "openBluetoothSettings" -> {
+                mediaHost?.openSystemSettings(Settings.ACTION_BLUETOOTH_SETTINGS)
+                result.success(true)
+            }
+
+            "openLocationSettings" -> {
+                mediaHost?.openSystemSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                result.success(true)
+            }
+
+            "openBatterySettings" -> {
+                vm.openBatteryOptimizationSettings()
+                result.success(true)
+            }
+
+            "disconnectPeer" -> {
+                vm.disconnectPeer()
+                result.success(true)
+            }
+
+            "refreshLocationNow" -> {
+                val loc = vm.refreshLocationNow()
+                if (loc != null) {
+                    result.success(mapOf("ok" to true, "lat" to loc.lat, "lng" to loc.lng, "acc" to loc.acc))
+                } else {
+                    result.success(mapOf("ok" to false))
+                }
+            }
+
+            "refreshPresenceNow" -> {
+                vm.refreshPresenceNow()
+                result.success(true)
+            }
+
+            "transcribeVoiceNote" -> {
+                val path = call.argument<String>("path").orEmpty()
+                val lang = call.argument<String>("language") ?: vm.settings.value.preferredLanguage
+                vm.transcribeVoiceNote(path, lang) { resp -> result.success(resp) }
+            }
+
+            "consumeDeepLink" -> {
+                pendingDeepLinkTab = null
+                pendingDeepLinkSosId = null
+                startObservingNativeState()
                 result.success(true)
             }
 

@@ -32,6 +32,51 @@ class MediaCaptureAndTransferManager(context: Context) {
     private var recordingFile: File? = null
     private var recordingStartMs: Long = 0L
     private var player: MediaPlayer? = null
+    private var currentPlayingPath: String? = null
+    private var playerPaused: Boolean = false
+
+    fun getRecordingAmplitudeNormalized(): Float {
+        val rec = recorder ?: return 0f
+        return runCatching {
+            (rec.maxAmplitude / 32767.0f).coerceIn(0.05f, 1.0f)
+        }.getOrDefault(0.15f)
+    }
+
+    fun getPlaybackStatus(): Map<String, Any?> {
+        val p = player
+        val playing = runCatching { p?.isPlaying == true }.getOrDefault(false)
+        val pos = runCatching { p?.currentPosition ?: 0 }.getOrDefault(0)
+        val dur = runCatching { p?.duration ?: 0 }.getOrDefault(0)
+        return mapOf(
+            "activePath" to currentPlayingPath,
+            "isPlaying" to playing,
+            "isPaused" to (playerPaused && !playing && p != null),
+            "positionMs" to pos,
+            "durationMs" to dur
+        )
+    }
+
+    fun pauseAudio(): Boolean = runCatching {
+        val p = player ?: return false
+        if (p.isPlaying) {
+            p.pause()
+            playerPaused = true
+            true
+        } else {
+            false
+        }
+    }.getOrDefault(false)
+
+    fun resumeAudio(): Boolean = runCatching {
+        val p = player ?: return false
+        if (playerPaused) {
+            p.start()
+            playerPaused = false
+            true
+        } else {
+            false
+        }
+    }.getOrDefault(false)
 
     fun startVoiceRecording(): Result<String> = runCatching {
         stopVoiceRecordingInternal(discard = true)
@@ -102,6 +147,10 @@ class MediaCaptureAndTransferManager(context: Context) {
     }
 
     fun playAudio(path: String, onCompleted: () -> Unit = {}): Result<Unit> = runCatching {
+        if (currentPlayingPath == path && player != null && playerPaused) {
+            resumeAudio()
+            return@runCatching
+        }
         stopAudio()
         val p = MediaPlayer().apply {
             setDataSource(path)
@@ -113,12 +162,16 @@ class MediaCaptureAndTransferManager(context: Context) {
             start()
         }
         player = p
+        currentPlayingPath = path
+        playerPaused = false
     }
 
     fun stopAudio() {
         runCatching { player?.stop() }
         runCatching { player?.release() }
         player = null
+        currentPlayingPath = null
+        playerPaused = false
     }
 
     /**

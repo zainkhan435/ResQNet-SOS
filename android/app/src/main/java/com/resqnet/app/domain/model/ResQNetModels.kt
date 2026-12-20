@@ -20,6 +20,7 @@ enum class MessageType {
     ACK,
     HELLO,
     HAVE,
+    WIFI_DIRECT_EMERGENCY,
     CHAT_DIRECT,
     CHAT_GROUP,
     SAFE_CHECKIN,
@@ -279,6 +280,12 @@ object ProtocolCodec {
                 val ids = msg.haveIds
                 if (ids == null || ids.size > 200) {
                     errors += "HAVE requires haveIds list (max 200)"
+                }
+            }
+
+            MessageType.WIFI_DIRECT_EMERGENCY -> {
+                if (msg.text.isNullOrBlank() || msg.text.length > 2000) {
+                    errors += "WIFI_DIRECT_EMERGENCY requires text (1..2000 chars)"
                 }
             }
 

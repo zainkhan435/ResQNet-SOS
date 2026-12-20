@@ -55,10 +55,13 @@
         android:theme="@style/Theme.ResQNet">
 
         <activity
-            android:name=".MainActivity"
+            android:name=".ResQNetFlutterActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:theme="@style/Theme.ResQNet">
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:theme="@style/Theme.ResQNet"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -66,11 +69,10 @@
         </activity>
 
         <activity
-            android:name=".ResQNetFlutterActivity"
+            android:name=".MainActivity"
             android:exported="false"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
-            android:hardwareAccelerated="true"
-            android:windowSoftInputMode="adjustResize" />
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.ResQNet" />
 
         <service
             android:name=".data.network.ResQNetMeshService"

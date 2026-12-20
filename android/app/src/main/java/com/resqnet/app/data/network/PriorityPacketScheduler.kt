@@ -60,6 +60,7 @@ class PriorityPacketScheduler {
                 val p = (msg.prio ?: 3).coerceIn(1, 5)
                 10 + (5 - p) // P5 -> 10, P4 -> 11, ..., P1 -> 14
             }
+            MessageType.WIFI_DIRECT_EMERGENCY -> 18
             MessageType.MISSING_ALERT -> 20
             MessageType.RESPONDER_CLAIM, MessageType.ACK -> 25
             MessageType.SAFE_CHECKIN -> 30

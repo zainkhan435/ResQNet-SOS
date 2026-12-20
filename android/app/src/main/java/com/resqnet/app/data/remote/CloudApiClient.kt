@@ -6,9 +6,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 @Serializable
@@ -49,6 +52,15 @@ data class AiAssistResponse(
     val provider: String = "",
     val suggestedCategory: String = "OTHER",
     val output: String = ""
+)
+
+@Serializable
+data class AudioTranscribeResponse(
+    val ok: Boolean = false,
+    val provider: String = "",
+    val transcript: String = "",
+    val suggestedCategory: String = "OTHER",
+    val note: String? = null
 )
 
 @Serializable
@@ -316,6 +328,41 @@ class CloudApiClient(
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) throw IllegalStateException("AI HTTP ${resp.code}: $raw")
                 ProtocolCodec.json.decodeFromString<AiAssistResponse>(raw)
+            }
+        }
+    }
+
+    suspend fun transcribeAudioFile(
+        baseUrl: String,
+        apiKey: String,
+        filePath: String,
+        language: String = "en",
+        provider: String = "GEMINI"
+    ): Result<AudioTranscribeResponse> = withContext(Dispatchers.IO) {
+        val cleanUrl = baseUrl.trim().trimEnd('/')
+        if (cleanUrl.isBlank()) return@withContext Result.failure(IllegalStateException("Backend URL not configured"))
+        runCatching {
+            val file = File(filePath)
+            if (!file.exists()) throw IllegalStateException("Audio file not found")
+            val reqBody = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart(
+                    "file",
+                    file.name,
+                    file.asRequestBody("audio/mp4".toMediaType())
+                )
+                .addFormDataPart("language", language)
+                .addFormDataPart("provider", provider)
+                .build()
+            val req = Request.Builder()
+                .url("$cleanUrl/ai/transcribe")
+                .post(reqBody)
+                .apply { if (apiKey.isNotBlank()) header("x-api-key", apiKey.trim()) }
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw IllegalStateException("Transcribe HTTP ${resp.code}: $raw")
+                ProtocolCodec.json.decodeFromString<AudioTranscribeResponse>(raw)
             }
         }
     }

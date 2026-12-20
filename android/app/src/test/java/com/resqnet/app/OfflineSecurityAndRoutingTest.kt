@@ -5,7 +5,9 @@ import com.resqnet.app.data.network.PriorityPacketScheduler
 import com.resqnet.app.data.network.RelayCandidate
 import com.resqnet.app.domain.model.EmergencyCategory
 import com.resqnet.app.domain.model.MessageType
+import com.resqnet.app.domain.model.ProtocolCodec
 import com.resqnet.app.domain.model.ProtocolMessage
+import com.resqnet.app.domain.model.ValidationResult
 import com.resqnet.app.security.OfflineSecurityManager
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -146,5 +148,40 @@ class OfflineSecurityAndRoutingTest {
         assertEquals(fpAB, fpBA)
         assertEquals(14, fpAB.length) // xxxx-xxxx-xxxx
         OfflineSecurityManager.clearPeerSession(peerId, removePin = true)
+    }
+
+    @Test
+    fun `WIFI_DIRECT_EMERGENCY validates text length and ranks ahead of CHAT_DIRECT`() {
+        val scheduler = PriorityPacketScheduler()
+        val chat = ProtocolMessage(
+            id = "chat-norm",
+            type = MessageType.CHAT_DIRECT.name,
+            origin = "dev-a",
+            text = "Normal message"
+        )
+        val wifiEmergency = ProtocolMessage(
+            id = "wde-1",
+            type = MessageType.WIFI_DIRECT_EMERGENCY.name,
+            origin = "dev-a",
+            ts = 1_760_000_000_000L,
+            text = "Urgent road blockage near hospital gate"
+        )
+        val safeCheckin = ProtocolMessage(
+            id = "safe-1",
+            type = MessageType.SAFE_CHECKIN.name,
+            origin = "dev-a",
+            text = "I am safe"
+        )
+        scheduler.enqueue(chat)
+        scheduler.enqueue(wifiEmergency)
+        scheduler.enqueue(safeCheckin)
+
+        assertEquals("wde-1", scheduler.pollNext()?.message?.id)
+        assertEquals("safe-1", scheduler.pollNext()?.message?.id)
+        assertEquals("chat-norm", scheduler.pollNext()?.message?.id)
+
+        assertEquals(ValidationResult.Valid, ProtocolCodec.validate(wifiEmergency))
+        assertTrue(ProtocolCodec.validate(wifiEmergency.copy(text = "   ")) is ValidationResult.Invalid)
+        assertTrue(ProtocolCodec.validate(wifiEmergency.copy(text = "x".repeat(2001))) is ValidationResult.Invalid)
     }
 }

@@ -33,7 +33,8 @@ class ExtendedOfflineCoordinator(
     private val appContext: Context,
     private val sosDao: SosDao,
     private val extendedDao: ExtendedDao,
-    private val mediaManager: MediaCaptureAndTransferManager
+    private val mediaManager: MediaCaptureAndTransferManager,
+    private val onInboundNormalMessage: suspend (ChatMessageEntity) -> Unit = {}
 ) {
     fun buildConversationId(deviceA: String, deviceB: String): String {
         val sorted = listOf(deviceA.trim(), deviceB.trim()).sorted()
@@ -165,6 +166,72 @@ class ExtendedOfflineCoordinator(
         if (sent > 0) {
             extendedDao.updateChatDeliveryStatus(msgId, "SENT")
         }
+        return entity.copy(deliveryStatus = if (sent > 0) "SENT" else "QUEUED")
+    }
+
+    /**
+     * Mode B: Wi-Fi Direct Emergency Message — strictly separated from BLE SOS beacons
+     * and emergency alarm vibration. Sends direct/TCP emergency text over Wi-Fi Direct only.
+     */
+    suspend fun sendWifiDirectEmergency(
+        senderId: String,
+        senderName: String,
+        recipientDeviceId: String?,
+        textBody: String,
+        location: GeoLocation? = null,
+        bridge: MeshTransportBridge?
+    ): ChatMessageEntity {
+        val msgId = "wde-${UUID.randomUUID().toString().take(12)}"
+        val now = System.currentTimeMillis()
+        val targetPeer = recipientDeviceId?.trim()?.takeIf { it.isNotEmpty() }
+        val convId = if (targetPeer != null) "wde:${buildConversationId(senderId, targetPeer)}" else "wde:broadcast"
+        val cleanText = textBody.trim()
+
+        val entity = ChatMessageEntity(
+            messageId = msgId,
+            channelType = "WIFI_DIRECT_EMERGENCY",
+            conversationId = convId,
+            senderDeviceId = senderId,
+            senderName = senderName,
+            recipientDeviceId = targetPeer,
+            groupId = null,
+            contentType = "TEXT",
+            textBody = cleanText,
+            latitude = location?.lat,
+            longitude = location?.lng,
+            accuracyMeters = location?.acc,
+            deliveryStatus = "QUEUED",
+            encrypted = false,
+            isMine = true,
+            sentAtMs = now
+        )
+        extendedDao.insertMessageIgnore(entity)
+
+        val wireMsg = ProtocolMessage(
+            id = msgId,
+            type = MessageType.WIFI_DIRECT_EMERGENCY.name,
+            origin = senderId,
+            name = senderName,
+            ts = now,
+            ttl = 1, // direct Wi-Fi Direct delivery only, never BLE beacon or wide mesh flood
+            recipientId = targetPeer,
+            text = cleanText,
+            loc = location,
+            relayPath = listOf(senderName),
+            nonce = OfflineSecurityManager.randomNonceB64()
+        )
+        val sent = bridge?.broadcast(wireMsg) ?: 0
+        if (sent > 0) {
+            extendedDao.updateChatDeliveryStatus(msgId, "SENT")
+        }
+        sosDao.insertEvent(
+            PeerEventEntity(
+                messageId = msgId,
+                direction = "WIFI_DIRECT_EMERGENCY",
+                peerAddressOrName = targetPeer ?: "Wi-Fi Direct Peers",
+                summary = "Sent Wi-Fi Direct emergency text (no BLE beacon)"
+            )
+        )
         return entity.copy(deliveryStatus = if (sent > 0) "SENT" else "QUEUED")
     }
 
@@ -406,6 +473,54 @@ class ExtendedOfflineCoordinator(
     ): Boolean {
         val type = MessageType.fromWire(message.type) ?: return false
         when (type) {
+            MessageType.WIFI_DIRECT_EMERGENCY -> {
+                if (!message.nonce.isNullOrBlank() &&
+                    !OfflineSecurityManager.validateNotReplay(message.nonce, message.ts)
+                ) {
+                    return true
+                }
+                val convId = if (!message.recipientId.isNullOrBlank()) {
+                    "wde:${buildConversationId(message.origin, ownDeviceId)}"
+                } else {
+                    "wde:broadcast"
+                }
+                val entity = ChatMessageEntity(
+                    messageId = message.id,
+                    channelType = "WIFI_DIRECT_EMERGENCY",
+                    conversationId = convId,
+                    senderDeviceId = message.origin,
+                    senderName = message.name,
+                    recipientDeviceId = message.recipientId ?: ownDeviceId,
+                    groupId = null,
+                    contentType = "TEXT",
+                    textBody = message.text ?: "Wi-Fi Direct Emergency Message",
+                    latitude = message.loc?.lat,
+                    longitude = message.loc?.lng,
+                    accuracyMeters = message.loc?.acc,
+                    deliveryStatus = "DELIVERED",
+                    encrypted = false,
+                    isMine = false,
+                    sentAtMs = message.ts
+                )
+                val inserted = extendedDao.insertMessageIgnore(entity)
+                if (inserted != -1L) {
+                    // Send delivery confirmation over TCP without BLE beacon or SOS alarm
+                    bridge?.sendToSocket(
+                        fromSocketId,
+                        ProtocolMessage(
+                            id = "wde-ack-${message.id}",
+                            type = MessageType.HAVE.name,
+                            origin = ownDeviceId,
+                            name = ownName,
+                            ttl = 0,
+                            haveIds = listOf(message.id)
+                        )
+                    )
+                    onInboundNormalMessage(entity)
+                }
+                return true
+            }
+
             MessageType.CHAT_DIRECT -> {
                 if (!message.nonce.isNullOrBlank() &&
                     !OfflineSecurityManager.validateNotReplay(message.nonce, message.ts)
@@ -435,28 +550,30 @@ class ExtendedOfflineCoordinator(
                     message.loc != null && message.encryptedPayload == null -> "LOCATION"
                     else -> "TEXT"
                 }
-                val inserted = extendedDao.insertMessageIgnore(
-                    ChatMessageEntity(
-                        messageId = message.id,
-                        channelType = "DIRECT",
-                        conversationId = convId,
-                        senderDeviceId = message.origin,
-                        senderName = message.name,
-                        recipientDeviceId = ownDeviceId,
-                        groupId = null,
-                        contentType = contentType,
-                        textBody = decrypted ?: message.text,
-                        mediaId = message.mediaId,
-                        mediaDurationSec = message.durationSec ?: 0,
-                        latitude = message.loc?.lat,
-                        longitude = message.loc?.lng,
-                        accuracyMeters = message.loc?.acc,
-                        deliveryStatus = "DELIVERED",
-                        encrypted = message.encryptedPayload != null,
-                        isMine = false,
-                        sentAtMs = message.ts
-                    )
+                val chatEntity = ChatMessageEntity(
+                    messageId = message.id,
+                    channelType = "DIRECT",
+                    conversationId = convId,
+                    senderDeviceId = message.origin,
+                    senderName = message.name,
+                    recipientDeviceId = ownDeviceId,
+                    groupId = null,
+                    contentType = contentType,
+                    textBody = decrypted ?: message.text,
+                    mediaId = message.mediaId,
+                    mediaDurationSec = message.durationSec ?: 0,
+                    latitude = message.loc?.lat,
+                    longitude = message.loc?.lng,
+                    accuracyMeters = message.loc?.acc,
+                    deliveryStatus = "DELIVERED",
+                    encrypted = message.encryptedPayload != null,
+                    isMine = false,
+                    sentAtMs = message.ts
                 )
+                val inserted = extendedDao.insertMessageIgnore(chatEntity)
+                if (inserted != -1L) {
+                    onInboundNormalMessage(chatEntity)
+                }
                 return inserted != -1L
             }
 
@@ -470,28 +587,30 @@ class ExtendedOfflineCoordinator(
                     else -> "TEXT"
                 }
                 createOrUpdateGroup(grpId, message.groupName ?: "Emergency Group", message.origin, listOf(ownDeviceId, message.origin))
-                val inserted = extendedDao.insertMessageIgnore(
-                    ChatMessageEntity(
-                        messageId = message.id,
-                        channelType = "GROUP",
-                        conversationId = grpId,
-                        senderDeviceId = message.origin,
-                        senderName = message.name,
-                        recipientDeviceId = null,
-                        groupId = grpId,
-                        contentType = contentType,
-                        textBody = decrypted ?: message.text,
-                        mediaId = message.mediaId,
-                        mediaDurationSec = message.durationSec ?: 0,
-                        latitude = message.loc?.lat,
-                        longitude = message.loc?.lng,
-                        accuracyMeters = message.loc?.acc,
-                        deliveryStatus = "DELIVERED",
-                        encrypted = message.encryptedPayload != null,
-                        isMine = false,
-                        sentAtMs = message.ts
-                    )
+                val grpEntity = ChatMessageEntity(
+                    messageId = message.id,
+                    channelType = "GROUP",
+                    conversationId = grpId,
+                    senderDeviceId = message.origin,
+                    senderName = message.name,
+                    recipientDeviceId = null,
+                    groupId = grpId,
+                    contentType = contentType,
+                    textBody = decrypted ?: message.text,
+                    mediaId = message.mediaId,
+                    mediaDurationSec = message.durationSec ?: 0,
+                    latitude = message.loc?.lat,
+                    longitude = message.loc?.lng,
+                    accuracyMeters = message.loc?.acc,
+                    deliveryStatus = "DELIVERED",
+                    encrypted = message.encryptedPayload != null,
+                    isMine = false,
+                    sentAtMs = message.ts
                 )
+                val inserted = extendedDao.insertMessageIgnore(grpEntity)
+                if (inserted != -1L) {
+                    onInboundNormalMessage(grpEntity)
+                }
                 if (inserted != -1L && autoForward) {
                     ProtocolCodec.decrementForForward(message, ownName)?.let { fwd ->
                         bridge?.broadcast(fwd, excludeSocketId = fromSocketId, isForward = true)
@@ -705,6 +824,7 @@ class ExtendedOfflineCoordinator(
         val pendingChats = extendedDao.getPendingOutboundChats()
         for (chat in pendingChats) {
             val type = when (chat.channelType) {
+                "WIFI_DIRECT_EMERGENCY" -> MessageType.WIFI_DIRECT_EMERGENCY.name
                 "GROUP" -> MessageType.CHAT_GROUP.name
                 "CHECKIN" -> MessageType.SAFE_CHECKIN.name
                 else -> MessageType.CHAT_DIRECT.name

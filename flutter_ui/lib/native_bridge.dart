@@ -23,8 +23,15 @@ class NativeSosReport {
   final String? localAttachmentUri;
   final String? claimedByResponderName;
   final String? responderClaimStatus;
+  final bool isMine;
+  final int hopCount;
+  final int ttl;
+  final bool forwardedThroughRelay;
+  final String notificationState;
+  final List<String> reachedDevices;
+  final List<String> relayPath;
 
-  NativeSosReport({
+  const NativeSosReport({
     required this.id,
     required this.originDeviceId,
     required this.senderName,
@@ -44,6 +51,13 @@ class NativeSosReport {
     this.localAttachmentUri,
     this.claimedByResponderName,
     this.responderClaimStatus,
+    this.isMine = false,
+    this.hopCount = 0,
+    this.ttl = 4,
+    this.forwardedThroughRelay = false,
+    this.notificationState = 'RECEIVED',
+    this.reachedDevices = const [],
+    this.relayPath = const [],
   });
 
   factory NativeSosReport.fromJson(Map<String, dynamic> j) => NativeSosReport(
@@ -66,6 +80,52 @@ class NativeSosReport {
         localAttachmentUri: j['localAttachmentUri']?.toString(),
         claimedByResponderName: j['claimedByResponderName']?.toString(),
         responderClaimStatus: j['responderClaimStatus']?.toString(),
+        isMine: j['isMine'] == true,
+        hopCount: (j['hopCount'] as num?)?.toInt() ?? 0,
+        ttl: (j['ttl'] as num?)?.toInt() ?? 4,
+        forwardedThroughRelay: j['forwardedThroughRelay'] == true,
+        notificationState: j['notificationState']?.toString() ?? 'RECEIVED',
+        reachedDevices: ((j['reachedDevices'] as List?) ?? const []).map((e) => e.toString()).toList(),
+        relayPath: ((j['relayPath'] as List?) ?? const []).map((e) => e.toString()).toList(),
+      );
+}
+
+class NativeBleBeacon {
+  final String beaconTagHex;
+  final String deviceAddress;
+  final String senderTag;
+  final String category;
+  final int priority;
+  final int ttl;
+  final bool isRelayed;
+  final int rssi;
+  final int detectedAtMs;
+  final String? matchedDeviceName;
+
+  const NativeBleBeacon({
+    required this.beaconTagHex,
+    required this.deviceAddress,
+    required this.senderTag,
+    required this.category,
+    required this.priority,
+    required this.ttl,
+    required this.isRelayed,
+    required this.rssi,
+    required this.detectedAtMs,
+    this.matchedDeviceName,
+  });
+
+  factory NativeBleBeacon.fromJson(Map<String, dynamic> j) => NativeBleBeacon(
+        beaconTagHex: j['beaconTagHex']?.toString() ?? '',
+        deviceAddress: j['deviceAddress']?.toString() ?? '',
+        senderTag: j['senderTag']?.toString() ?? '',
+        category: j['category']?.toString() ?? 'OTHER',
+        priority: (j['priority'] as num?)?.toInt() ?? 3,
+        ttl: (j['ttl'] as num?)?.toInt() ?? 0,
+        isRelayed: j['isRelayed'] == true,
+        rssi: (j['rssi'] as num?)?.toInt() ?? -90,
+        detectedAtMs: (j['detectedAtMs'] as num?)?.toInt() ?? 0,
+        matchedDeviceName: j['matchedDeviceName']?.toString(),
       );
 }
 
@@ -123,6 +183,30 @@ class NativeWifiPeer {
         deviceAddress: j['deviceAddress']?.toString() ?? '',
         status: (j['status'] as num?)?.toInt() ?? -1,
         statusLabel: j['statusLabel']?.toString() ?? 'Available',
+      );
+}
+
+class NativeTcpPeer {
+  final String socketId;
+  final String remoteIp;
+  final String? deviceId;
+  final String? displayName;
+  final int connectedAtMs;
+
+  const NativeTcpPeer({
+    required this.socketId,
+    required this.remoteIp,
+    this.deviceId,
+    this.displayName,
+    required this.connectedAtMs,
+  });
+
+  factory NativeTcpPeer.fromJson(Map<String, dynamic> j) => NativeTcpPeer(
+        socketId: j['socketId']?.toString() ?? '',
+        remoteIp: j['remoteIp']?.toString() ?? '',
+        deviceId: j['deviceId']?.toString(),
+        displayName: j['displayName']?.toString(),
+        connectedAtMs: (j['connectedAtMs'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -402,8 +486,25 @@ class NativeSnapshot {
   final String deviceId;
   final String displayName;
   final String role;
+  final bool onboardingCompleted;
+  final bool isSignedIn;
+  final String authMode;
+  final String cognitoEmail;
+  final bool cognitoConfigured;
+  final String profilePhotoPath;
+  final String? authStatusMessage;
+  final String lastSyncSummary;
+  final bool isSyncingNow;
+  final int lastPresenceRefreshMs;
+  final double? currentLat;
+  final double? currentLng;
+  final double? currentLocAcc;
+  final int currentLocAtMs;
   final bool disasterModeEnabled;
   final bool darkThemeEnabled;
+  final bool autoForwardEnabled;
+  final bool autoCloudSyncEnabled;
+  final bool notificationsEnabled;
   final String preferredLanguage;
   final String cloudApiUrl;
   final String springBootApiUrl;
@@ -411,15 +512,34 @@ class NativeSnapshot {
   final bool isOnline;
   final bool isWifiEnabled;
   final bool isBluetoothEnabled;
+  final bool isLocationServiceEnabled;
+  final bool hasP2pPermissions;
+  final bool hasBlePermissions;
+  final bool hasLocationPermission;
+  final bool hasNotificationPermission;
+  final bool hasCameraPermission;
+  final bool hasMicPermission;
+  final bool isBatteryOptimizationIgnored;
   final bool isBleScanning;
   final bool isBleAdvertising;
+  final bool isDiscovering;
+  final String discoveryStatus;
+  final String thisDeviceName;
+  final String? lastTransportError;
   final bool isGroupFormed;
   final int tcpPeersCount;
   final int blePeersCount;
   final int bleEmergencyCount;
+  final int packetsSent;
+  final int packetsReceived;
+  final int packetsForwarded;
+  final int? deepLinkTab;
+  final String? deepLinkSosId;
   final List<NativeSosReport> reports;
+  final List<NativeBleBeacon> bleBeacons;
   final List<NativeBlePeer> blePeers;
   final List<NativeWifiPeer> wifiPeers;
+  final List<NativeTcpPeer> tcpConnectedPeers;
   final List<NativeChatMessage> chatMessages;
   final List<NativeEmergencyGroup> groups;
   final List<NativeChatMessage> safeCheckIns;
@@ -431,26 +551,62 @@ class NativeSnapshot {
 
   const NativeSnapshot({
     this.deviceId = 'dev-local',
-    this.displayName = 'ResQNet Unit',
+    this.displayName = 'ResQNet User',
     this.role = 'CITIZEN',
+    this.onboardingCompleted = true,
+    this.isSignedIn = false,
+    this.authMode = 'OFFLINE_FALLBACK',
+    this.cognitoEmail = '',
+    this.cognitoConfigured = false,
+    this.profilePhotoPath = '',
+    this.authStatusMessage,
+    this.lastSyncSummary = 'Waiting for pending reports',
+    this.isSyncingNow = false,
+    this.lastPresenceRefreshMs = 0,
+    this.currentLat,
+    this.currentLng,
+    this.currentLocAcc,
+    this.currentLocAtMs = 0,
     this.disasterModeEnabled = false,
     this.darkThemeEnabled = false,
+    this.autoForwardEnabled = true,
+    this.autoCloudSyncEnabled = true,
+    this.notificationsEnabled = true,
     this.preferredLanguage = 'en',
     this.cloudApiUrl = '',
     this.springBootApiUrl = '',
-    this.ownKeyFingerprint = 'UNINITIALIZED',
+    this.ownKeyFingerprint = 'ECDH-P256',
     this.isOnline = false,
     this.isWifiEnabled = false,
     this.isBluetoothEnabled = false,
+    this.isLocationServiceEnabled = false,
+    this.hasP2pPermissions = false,
+    this.hasBlePermissions = false,
+    this.hasLocationPermission = false,
+    this.hasNotificationPermission = false,
+    this.hasCameraPermission = false,
+    this.hasMicPermission = false,
+    this.isBatteryOptimizationIgnored = true,
     this.isBleScanning = false,
     this.isBleAdvertising = false,
+    this.isDiscovering = false,
+    this.discoveryStatus = 'IDLE',
+    this.thisDeviceName = '',
+    this.lastTransportError,
     this.isGroupFormed = false,
     this.tcpPeersCount = 0,
     this.blePeersCount = 0,
     this.bleEmergencyCount = 0,
+    this.packetsSent = 0,
+    this.packetsReceived = 0,
+    this.packetsForwarded = 0,
+    this.deepLinkTab,
+    this.deepLinkSosId,
     this.reports = const [],
+    this.bleBeacons = const [],
     this.blePeers = const [],
     this.wifiPeers = const [],
+    this.tcpConnectedPeers = const [],
     this.chatMessages = const [],
     this.groups = const [],
     this.safeCheckIns = const [],
@@ -463,8 +619,10 @@ class NativeSnapshot {
 
   factory NativeSnapshot.fromJson(Map<String, dynamic> j) {
     final rawReports = (j['reports'] as List?) ?? const [];
+    final rawBleBeacons = (j['bleBeacons'] as List?) ?? const [];
     final rawBlePeers = (j['blePeers'] as List?) ?? const [];
     final rawWifiPeers = (j['wifiPeers'] as List?) ?? const [];
+    final rawTcpPeers = (j['tcpConnectedPeers'] as List?) ?? const [];
     final rawChats = (j['chatMessages'] as List?) ?? const [];
     final rawGroups = (j['groups'] as List?) ?? const [];
     final rawCheckIns = (j['safeCheckIns'] as List?) ?? const [];
@@ -475,10 +633,27 @@ class NativeSnapshot {
     final rawPins = (j['peerPins'] as List?) ?? const [];
     return NativeSnapshot(
       deviceId: j['deviceId']?.toString() ?? 'dev-local',
-      displayName: j['displayName']?.toString() ?? 'ResQNet Unit',
+      displayName: j['displayName']?.toString() ?? 'ResQNet User',
       role: j['role']?.toString() ?? 'CITIZEN',
+      onboardingCompleted: j['onboardingCompleted'] != false,
+      isSignedIn: j['isSignedIn'] == true,
+      authMode: j['authMode']?.toString() ?? 'OFFLINE_FALLBACK',
+      cognitoEmail: j['cognitoEmail']?.toString() ?? '',
+      cognitoConfigured: j['cognitoConfigured'] == true,
+      profilePhotoPath: j['profilePhotoPath']?.toString() ?? '',
+      authStatusMessage: j['authStatusMessage']?.toString(),
+      lastSyncSummary: j['lastSyncSummary']?.toString() ?? 'Waiting for pending reports',
+      isSyncingNow: j['isSyncingNow'] == true,
+      lastPresenceRefreshMs: (j['lastPresenceRefreshMs'] as num?)?.toInt() ?? 0,
+      currentLat: (j['currentLat'] as num?)?.toDouble(),
+      currentLng: (j['currentLng'] as num?)?.toDouble(),
+      currentLocAcc: (j['currentLocAcc'] as num?)?.toDouble(),
+      currentLocAtMs: (j['currentLocAtMs'] as num?)?.toInt() ?? 0,
       disasterModeEnabled: j['disasterModeEnabled'] == true,
       darkThemeEnabled: j['darkThemeEnabled'] == true,
+      autoForwardEnabled: j['autoForwardEnabled'] != false,
+      autoCloudSyncEnabled: j['autoCloudSyncEnabled'] != false,
+      notificationsEnabled: j['notificationsEnabled'] != false,
       preferredLanguage: j['preferredLanguage']?.toString() ?? 'en',
       cloudApiUrl: j['cloudApiUrl']?.toString() ?? '',
       springBootApiUrl: j['springBootApiUrl']?.toString() ?? '',
@@ -486,55 +661,42 @@ class NativeSnapshot {
       isOnline: j['isOnline'] == true,
       isWifiEnabled: j['isWifiEnabled'] == true,
       isBluetoothEnabled: j['isBluetoothEnabled'] == true,
+      isLocationServiceEnabled: j['isLocationServiceEnabled'] == true,
+      hasP2pPermissions: j['hasP2pPermissions'] == true,
+      hasBlePermissions: j['hasBlePermissions'] == true,
+      hasLocationPermission: j['hasLocationPermission'] == true,
+      hasNotificationPermission: j['hasNotificationPermission'] == true,
+      hasCameraPermission: j['hasCameraPermission'] == true,
+      hasMicPermission: j['hasMicPermission'] == true,
+      isBatteryOptimizationIgnored: j['isBatteryOptimizationIgnored'] != false,
       isBleScanning: j['isBleScanning'] == true,
       isBleAdvertising: j['isBleAdvertising'] == true,
+      isDiscovering: j['isDiscovering'] == true,
+      discoveryStatus: j['discoveryStatus']?.toString() ?? 'IDLE',
+      thisDeviceName: j['thisDeviceName']?.toString() ?? '',
+      lastTransportError: j['lastTransportError']?.toString(),
       isGroupFormed: j['isGroupFormed'] == true,
       tcpPeersCount: (j['tcpPeersCount'] as num?)?.toInt() ?? 0,
       blePeersCount: (j['blePeersCount'] as num?)?.toInt() ?? 0,
       bleEmergencyCount: (j['bleEmergencyCount'] as num?)?.toInt() ?? 0,
-      reports: rawReports
-          .whereType<Map>()
-          .map((e) => NativeSosReport.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
-      blePeers: rawBlePeers
-          .whereType<Map>()
-          .map((e) => NativeBlePeer.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
-      wifiPeers: rawWifiPeers
-          .whereType<Map>()
-          .map((e) => NativeWifiPeer.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
-      chatMessages: rawChats
-          .whereType<Map>()
-          .map((e) => NativeChatMessage.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
-      groups: rawGroups
-          .whereType<Map>()
-          .map((e) => NativeEmergencyGroup.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
-      safeCheckIns: rawCheckIns
-          .whereType<Map>()
-          .map((e) => NativeChatMessage.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
-      mediaTransfers: rawMedia
-          .whereType<Map>()
-          .map((e) => NativeMediaTransfer.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
-      heartbeats: rawHeartbeats
-          .whereType<Map>()
-          .map((e) => NativeDeviceHeartbeat.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
-      emergencyCard: rawCard is Map
-          ? NativeEmergencyCard.fromJson(Map<String, dynamic>.from(rawCard))
-          : null,
-      locationHistory: rawLocs
-          .whereType<Map>()
-          .map((e) => NativeLocationEntry.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
-      peerPins: rawPins
-          .whereType<Map>()
-          .map((e) => NativePeerPin.fromJson(Map<String, dynamic>.from(e)))
-          .toList(),
+      packetsSent: (j['packetsSent'] as num?)?.toInt() ?? 0,
+      packetsReceived: (j['packetsReceived'] as num?)?.toInt() ?? 0,
+      packetsForwarded: (j['packetsForwarded'] as num?)?.toInt() ?? 0,
+      deepLinkTab: (j['deepLinkTab'] as num?)?.toInt(),
+      deepLinkSosId: j['deepLinkSosId']?.toString(),
+      reports: rawReports.whereType<Map>().map((e) => NativeSosReport.fromJson(Map<String, dynamic>.from(e))).toList(),
+      bleBeacons: rawBleBeacons.whereType<Map>().map((e) => NativeBleBeacon.fromJson(Map<String, dynamic>.from(e))).toList(),
+      blePeers: rawBlePeers.whereType<Map>().map((e) => NativeBlePeer.fromJson(Map<String, dynamic>.from(e))).toList(),
+      wifiPeers: rawWifiPeers.whereType<Map>().map((e) => NativeWifiPeer.fromJson(Map<String, dynamic>.from(e))).toList(),
+      tcpConnectedPeers: rawTcpPeers.whereType<Map>().map((e) => NativeTcpPeer.fromJson(Map<String, dynamic>.from(e))).toList(),
+      chatMessages: rawChats.whereType<Map>().map((e) => NativeChatMessage.fromJson(Map<String, dynamic>.from(e))).toList(),
+      groups: rawGroups.whereType<Map>().map((e) => NativeEmergencyGroup.fromJson(Map<String, dynamic>.from(e))).toList(),
+      safeCheckIns: rawCheckIns.whereType<Map>().map((e) => NativeChatMessage.fromJson(Map<String, dynamic>.from(e))).toList(),
+      mediaTransfers: rawMedia.whereType<Map>().map((e) => NativeMediaTransfer.fromJson(Map<String, dynamic>.from(e))).toList(),
+      heartbeats: rawHeartbeats.whereType<Map>().map((e) => NativeDeviceHeartbeat.fromJson(Map<String, dynamic>.from(e))).toList(),
+      emergencyCard: rawCard is Map ? NativeEmergencyCard.fromJson(Map<String, dynamic>.from(rawCard)) : null,
+      locationHistory: rawLocs.whereType<Map>().map((e) => NativeLocationEntry.fromJson(Map<String, dynamic>.from(e))).toList(),
+      peerPins: rawPins.whereType<Map>().map((e) => NativePeerPin.fromJson(Map<String, dynamic>.from(e))).toList(),
     );
   }
 }
@@ -598,6 +760,23 @@ class NativeBridgeClient {
     }
   }
 
+  Future<Map<String, dynamic>> sendWifiDirectEmergency({
+    String? recipientId,
+    required String text,
+    bool includeLocation = true,
+  }) async {
+    try {
+      final res = await _method.invokeMethod<Map>('sendWifiDirectEmergency', {
+        'recipientId': recipientId,
+        'text': text,
+        'includeLocation': includeLocation,
+      });
+      return Map<String, dynamic>.from(res ?? {'ok': true});
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+  }
+
   Future<Map<String, dynamic>> sendDirectMessage({
     required String recipientId,
     String? text,
@@ -644,6 +823,12 @@ class NativeBridgeClient {
     } catch (_) {
       return {'ok': false};
     }
+  }
+
+  Future<void> markConversationRead(String conversationId) async {
+    try {
+      await _method.invokeMethod('markConversationRead', {'conversationId': conversationId});
+    } catch (_) {}
   }
 
   Future<void> sendSafeCheckIn(String note) async {
@@ -694,10 +879,59 @@ class NativeBridgeClient {
     }
   }
 
+  Future<double> getRecordingAmplitude() async {
+    try {
+      final v = await _method.invokeMethod<double>('getRecordingAmplitude');
+      return v ?? 0.25;
+    } catch (_) {
+      return 0.25;
+    }
+  }
+
   Future<void> playVoiceNote(String path) async {
     try {
       await _method.invokeMethod('playVoiceNote', {'path': path});
     } catch (_) {}
+  }
+
+  Future<bool> pauseVoiceNote() async {
+    try {
+      return (await _method.invokeMethod<bool>('pauseVoiceNote')) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> resumeVoiceNote() async {
+    try {
+      return (await _method.invokeMethod<bool>('resumeVoiceNote')) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> stopVoiceNote() async {
+    try {
+      await _method.invokeMethod('stopVoiceNote');
+    } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>> getAudioStatus() async {
+    try {
+      final res = await _method.invokeMethod<Map>('getAudioStatus');
+      return Map<String, dynamic>.from(res ?? {});
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<Map<String, dynamic>> transcribeVoiceNote(String path, String language) async {
+    try {
+      final res = await _method.invokeMethod<Map>('transcribeVoiceNote', {'path': path, 'language': language});
+      return Map<String, dynamic>.from(res ?? {'ok': false});
+    } catch (_) {
+      return {'ok': false, 'note': 'Transcription bridge unavailable'};
+    }
   }
 
   Future<Map<String, dynamic>> capturePhoto() async {
@@ -716,6 +950,96 @@ class NativeBridgeClient {
     } catch (e) {
       return {'ok': false, 'error': e.toString()};
     }
+  }
+
+  Future<void> completeOnboarding({String? displayName}) async {
+    try {
+      await _method.invokeMethod('completeOnboarding', {'displayName': displayName});
+    } catch (_) {}
+  }
+
+  Future<void> saveProfilePhoto(String path) async {
+    try {
+      await _method.invokeMethod('saveProfilePhoto', {'path': path});
+    } catch (_) {}
+  }
+
+  Future<void> updateProfileQuick({
+    required String displayName,
+    required String role,
+    required bool autoForward,
+    required int ttl,
+    required bool autoCloudSync,
+    required bool bleEnabled,
+    required bool notificationsEnabled,
+  }) async {
+    try {
+      await _method.invokeMethod('updateProfileQuick', {
+        'displayName': displayName,
+        'role': role,
+        'autoForward': autoForward,
+        'ttl': ttl,
+        'autoCloudSync': autoCloudSync,
+        'bleEnabled': bleEnabled,
+        'notificationsEnabled': notificationsEnabled,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> signUpCognito(String email, String password) async {
+    try {
+      await _method.invokeMethod('signUpCognito', {'email': email, 'password': password});
+    } catch (_) {}
+  }
+
+  Future<void> confirmCognito(String email, String code) async {
+    try {
+      await _method.invokeMethod('confirmCognito', {'email': email, 'code': code});
+    } catch (_) {}
+  }
+
+  Future<void> signInCognito(String email, String password) async {
+    try {
+      await _method.invokeMethod('signInCognito', {'email': email, 'password': password});
+    } catch (_) {}
+  }
+
+  Future<void> signOutCognito() async {
+    try {
+      await _method.invokeMethod('signOutCognito');
+    } catch (_) {}
+  }
+
+  Future<bool> requestAllConnectivityPermissions() async {
+    try {
+      return (await _method.invokeMethod<bool>('requestAllConnectivityPermissions')) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> openWifiSettings() async {
+    try {
+      await _method.invokeMethod('openWifiSettings');
+    } catch (_) {}
+  }
+
+  Future<void> openBluetoothSettings() async {
+    try {
+      await _method.invokeMethod('openBluetoothSettings');
+    } catch (_) {}
+  }
+
+  Future<void> openLocationSettings() async {
+    try {
+      await _method.invokeMethod('openLocationSettings');
+    } catch (_) {}
+  }
+
+  Future<void> openBatterySettings() async {
+    try {
+      await _method.invokeMethod('openBatterySettings');
+    } catch (_) {}
   }
 
   Future<void> setDisasterMode(bool enabled) async {
@@ -779,8 +1103,8 @@ class NativeBridgeClient {
     } catch (e) {
       return {
         'ok': true,
-        'provider': 'Offline Safety Knowledge Base',
-        'output': 'Stay calm, conserve device battery, and keep ResQNet BLE + Wi-Fi enabled.',
+        'provider': 'Offline Verified Guidance (Live AI unavailable)',
+        'output': 'Stay calm, conserve device battery, and keep ResQNet Bluetooth + Wi-Fi enabled.',
       };
     }
   }
@@ -794,6 +1118,27 @@ class NativeBridgeClient {
   Future<void> connectToPeer(String address) async {
     try {
       await _method.invokeMethod('connectToPeer', {'address': address});
+    } catch (_) {}
+  }
+
+  Future<void> disconnectPeer() async {
+    try {
+      await _method.invokeMethod('disconnectPeer');
+    } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>> refreshLocationNow() async {
+    try {
+      final res = await _method.invokeMethod<Map>('refreshLocationNow');
+      return Map<String, dynamic>.from(res ?? {'ok': false});
+    } catch (_) {
+      return {'ok': false};
+    }
+  }
+
+  Future<void> refreshPresenceNow() async {
+    try {
+      await _method.invokeMethod('refreshPresenceNow');
     } catch (_) {}
   }
 
@@ -815,13 +1160,16 @@ class NativeBridgeClient {
     } catch (_) {}
   }
 
+  Future<void> consumeDeepLink() async {
+    try {
+      await _method.invokeMethod('consumeDeepLink');
+    } catch (_) {}
+  }
+
   Future<List<Map<String, dynamic>>> listOfflineMapRegions() async {
     try {
       final res = await _method.invokeMethod<List>('listOfflineMapRegions');
-      return (res ?? const [])
-          .whereType<Map>()
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
+      return (res ?? const []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
     } catch (_) {
       return const [];
     }

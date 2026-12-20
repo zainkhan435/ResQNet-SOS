@@ -141,8 +141,49 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
         BatteryAndGeoHelper.openBatteryOptimizationSettings(getApplication())
     }
 
-    fun captureCurrentLocation(): GeoLocation? =
-        LocationHelper.getBestLastKnownLocation(getApplication())
+    fun captureCurrentLocation(): GeoLocation? {
+        val loc = LocationHelper.getBestLastKnownLocation(getApplication())
+        if (loc != null) {
+            prefs.recordLastKnownLocation(loc.lat, loc.lng, loc.acc, System.currentTimeMillis())
+        }
+        return loc
+    }
+
+    fun refreshLocationNow(): GeoLocation? = captureCurrentLocation()
+
+    fun completeOnboarding(displayName: String?) {
+        prefs.completeOnboarding(displayName)
+    }
+
+    fun setProfilePhotoPath(path: String) {
+        prefs.setProfilePhotoPath(path)
+    }
+
+    fun updateProfileQuick(
+        displayName: String,
+        role: UserRole,
+        autoForward: Boolean,
+        ttl: Int,
+        autoCloudSync: Boolean,
+        bleEnabled: Boolean,
+        notificationsEnabled: Boolean
+    ) {
+        prefs.setRole(role, markOnboarded = true)
+        prefs.updateProfileAndMesh(
+            displayName = displayName,
+            autoForward = autoForward,
+            ttl = ttl,
+            autoCloudSync = autoCloudSync,
+            bleEnabled = bleEnabled,
+            notificationsEnabled = notificationsEnabled
+        )
+        if (!bleEnabled) {
+            container.meshController.bleManager.stopAll()
+        } else {
+            container.meshController.bleManager.startBackgroundMonitoring()
+        }
+        viewModelScope.launch { repo.syncActiveEmergencyBeacons() }
+    }
 
     fun submitSos(
         category: EmergencyCategory,
@@ -369,6 +410,36 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun sendWifiDirectEmergencyMessage(
+        recipientId: String?,
+        text: String,
+        includeLocation: Boolean,
+        onDone: (String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val loc = if (includeLocation) captureCurrentLocation() else null
+            val saved = repo.sendWifiDirectEmergencyMessage(recipientId, text, loc)
+            onDone(saved?.messageId)
+        }
+    }
+
+    fun markConversationRead(conversationId: String) {
+        viewModelScope.launch { repo.markConversationRead(conversationId) }
+    }
+
+    fun refreshPresenceNow() {
+        viewModelScope.launch {
+            container.meshController.refreshEnvironmentState()
+            container.meshController.discoverPeers()
+            val loc = captureCurrentLocation()
+            val bat = LocationHelper.getBatteryPercentage(getApplication())
+            repo.broadcastHeartbeat(loc, bat)
+            repo.retryPendingOutboundOverTcp()
+            repo.checkMissingDevices()
+            prefs.recordPresenceRefresh()
+        }
+    }
+
     fun sendSafeCheckIn(note: String, onDone: (String?) -> Unit) {
         viewModelScope.launch {
             val saved = repo.sendSafeCheckIn(note, captureCurrentLocation())
@@ -383,7 +454,13 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
     fun startVoiceRecording() = repo.mediaManager.startVoiceRecording()
     fun stopVoiceRecording() = repo.mediaManager.stopVoiceRecording()
     fun playAudio(path: String) = repo.mediaManager.playAudio(path)
+    fun pauseAudio() = repo.mediaManager.pauseAudio()
+    fun resumeAudio() = repo.mediaManager.resumeAudio()
     fun stopAudio() = repo.mediaManager.stopAudio()
+    fun getAudioPlaybackStatus() = repo.mediaManager.getPlaybackStatus()
+    fun getRecordingAmplitude() = repo.mediaManager.getRecordingAmplitudeNormalized()
+    fun prepareLocalPhotoFile(uriOrPath: String): String? =
+        repo.mediaManager.prepareCompressedPhoto(uriOrPath).getOrNull()?.absolutePath
 
     fun setDisasterMode(enabled: Boolean) {
         prefs.setDisasterMode(enabled)
@@ -437,6 +514,42 @@ class ResQNetViewModel(application: Application) : AndroidViewModel(application)
                 "provider" to offline.sourceLabel,
                 "suggestedCategory" to offline.suggestedCategory.name,
                 "output" to offline.advice
+            ))
+        }
+    }
+
+    fun transcribeVoiceNote(
+        filePath: String,
+        language: String,
+        onResult: (Map<String, Any>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val url = settings.value.springBootApiUrl.ifBlank { settings.value.cloudApiUrl }
+            val online = isOnline.value && url.isNotBlank()
+            if (online) {
+                val res = container.cloudApiClient.transcribeAudioFile(
+                    baseUrl = url,
+                    apiKey = settings.value.cloudApiKey,
+                    filePath = filePath,
+                    language = language,
+                    provider = "GEMINI"
+                )
+                val tr = res.getOrNull()
+                if (tr != null && tr.ok && tr.transcript.isNotBlank()) {
+                    onResult(mapOf(
+                        "ok" to true,
+                        "provider" to tr.provider,
+                        "transcript" to tr.transcript,
+                        "suggestedCategory" to tr.suggestedCategory
+                    ))
+                    return@launch
+                }
+            }
+            onResult(mapOf(
+                "ok" to false,
+                "provider" to "OFFLINE",
+                "transcript" to "",
+                "note" to "Live audio transcription requires internet + Spring Boot backend; local .m4a audio remains playable offline."
             ))
         }
     }

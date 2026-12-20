@@ -76,10 +76,6 @@ class ResQNetRepository(
     private val extendedDao: ExtendedDao? = null,
     val mediaManager: MediaCaptureAndTransferManager = MediaCaptureAndTransferManager(appContext)
 ) {
-    private val extendedCoordinator: ExtendedOfflineCoordinator? = extendedDao?.let {
-        ExtendedOfflineCoordinator(appContext, sosDao, it, mediaManager)
-    }
-
     private val _transportState = MutableStateFlow(MeshTransportState())
     val transportState: StateFlow<MeshTransportState> = _transportState.asStateFlow()
 
@@ -88,6 +84,15 @@ class ResQNetRepository(
 
     private val _incomingSosAlerts = MutableSharedFlow<SosEntity>(extraBufferCapacity = 16)
     val incomingSosAlerts: SharedFlow<SosEntity> = _incomingSosAlerts.asSharedFlow()
+
+    private val _incomingNormalMessages = MutableSharedFlow<ChatMessageEntity>(extraBufferCapacity = 24)
+    val incomingNormalMessages: SharedFlow<ChatMessageEntity> = _incomingNormalMessages.asSharedFlow()
+
+    private val extendedCoordinator: ExtendedOfflineCoordinator? = extendedDao?.let {
+        ExtendedOfflineCoordinator(appContext, sosDao, it, mediaManager) { chatEntity ->
+            _incomingNormalMessages.emit(chatEntity)
+        }
+    }
 
     private val _missingDeviceAlerts = MutableSharedFlow<DeviceHeartbeatEntity>(extraBufferCapacity = 16)
     val missingDeviceAlerts: SharedFlow<DeviceHeartbeatEntity> = _missingDeviceAlerts.asSharedFlow()
@@ -662,6 +667,7 @@ class ResQNetRepository(
                         deviceLabels = reached,
                         viaRelay = message.ttl == 0 && reached.any { it != (message.name ?: message.origin) }
                     )
+                    extendedDao?.updateChatDeliveryStatus(knownId, "DELIVERED")
                     if (adv || rec) anyUpdated = true
                 }
                 // Propagate HAVE receipt 1 hop back so Device A learns Device C received via Device B
@@ -687,6 +693,27 @@ class ResQNetRepository(
     suspend fun markSosReadAndSilence(sosId: String) {
         sosDao.updateNotificationState(sosId, NotificationLifecycleState.READ, silenced = true)
         ResQNetMeshService.silenceAlert(appContext, sosId, BleEmergencyBeaconCodec.deriveBeaconTagHex(sosId))
+    }
+
+    suspend fun sendWifiDirectEmergencyMessage(
+        recipientDeviceId: String?,
+        text: String,
+        location: GeoLocation? = null
+    ): ChatMessageEntity? {
+        val coord = extendedCoordinator ?: return null
+        val settings = preferences.settings.value
+        return coord.sendWifiDirectEmergency(
+            senderId = settings.deviceId,
+            senderName = settings.displayName,
+            recipientDeviceId = recipientDeviceId,
+            textBody = text,
+            location = location,
+            bridge = activeBridge
+        )
+    }
+
+    suspend fun markConversationRead(conversationId: String) {
+        extendedDao?.markConversationRead(conversationId)
     }
 
     suspend fun sendDirectMessage(

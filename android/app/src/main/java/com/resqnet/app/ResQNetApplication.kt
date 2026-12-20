@@ -65,5 +65,6 @@ class ResQNetApplication : Application() {
         super.onCreate()
         com.resqnet.app.security.OfflineSecurityManager.initializePersistentIdentity(applicationContext)
         container = AppContainer(this)
+        com.resqnet.app.data.remote.CommunityPresenceWorker.schedulePeriodic(applicationContext)
     }
 }

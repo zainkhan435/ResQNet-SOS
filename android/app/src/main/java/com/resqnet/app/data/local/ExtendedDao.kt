@@ -36,6 +36,9 @@ interface ExtendedDao {
     @Query("UPDATE chat_messages SET deliveryStatus = :status WHERE messageId = :messageId")
     suspend fun updateChatDeliveryStatus(messageId: String, status: String)
 
+    @Query("UPDATE chat_messages SET deliveryStatus = 'READ' WHERE conversationId = :conversationId AND isMine = 0 AND deliveryStatus != 'READ'")
+    suspend fun markConversationRead(conversationId: String)
+
     // Groups
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertGroup(group: EmergencyGroupEntity)
