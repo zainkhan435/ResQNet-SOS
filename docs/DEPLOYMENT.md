@@ -118,3 +118,31 @@ aws cloudformation describe-stacks --stack-name resqnet-cloud
 - **SNS Topic ARN:** `arn:aws:sns:ap-south-1:831140125288:resqnet-cloud-Alerts`
 - **CloudWatch Dashboard:** `resqnet-cloud-Operations`
 
+---
+
+## 9. Java Spring Boot Backend Deployment (`backend-java/`)
+
+The modular **Java 21 Spring Boot 3.4** backend connects directly to your existing AWS services via **AWS SDK for Java v2** (zero destructive changes to DynamoDB or S3).
+
+### Environment Variables (Never Commit Keys)
+```powershell
+$env:AWS_REGION = "ap-south-1"
+$env:REPORTS_TABLE_NAME = "resqnet-cloud-Reports"
+$env:ATTACHMENTS_BUCKET_NAME = "resqnet-cloud-attachments-831140125288-ap-south-1"
+$env:ALERTS_TOPIC_ARN = "arn:aws:sns:ap-south-1:831140125288:resqnet-cloud-Alerts"
+$env:COGNITO_USER_POOL_ID = "ap-south-1_666XcIxUW"
+$env:COGNITO_CLIENT_ID = "6uusj154j480t04qr20lgsl7it"
+$env:RESQNET_API_KEY = "<your-api-key>"
+$env:RESQNET_REQUIRE_API_KEY = "true"
+$env:GEMINI_API_KEY = "<backend-only-gemini-key>"
+$env:OPENAI_API_KEY = "<backend-only-openai-key>"
+```
+
+### Run & Test Locally Against AWS ($0 Fixed Compute Cost)
+```powershell
+cd backend-java
+mvn test
+mvn spring-boot:run
+```
+Verify Actuator health: `http://localhost:8080/actuator/health` and `http://localhost:8080/v1/health`.
+

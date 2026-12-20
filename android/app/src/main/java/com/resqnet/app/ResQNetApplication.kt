@@ -37,7 +37,8 @@ class AppContainer(private val application: Application) {
             appContext = application,
             sosDao = database.sosDao(),
             preferences = preferences,
-            cloudApiClient = cloudApiClient
+            cloudApiClient = cloudApiClient,
+            extendedDao = database.extendedDao()
         )
         meshController.initialize()
         scope.launch {

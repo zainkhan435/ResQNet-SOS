@@ -89,14 +89,18 @@ class MainActivity : ComponentActivity() {
 
     private fun handleNotificationIntent(intent: Intent?) {
         if (intent == null) return
+        val tappedSosId = intent.getStringExtra(EXTRA_SOS_ID)
+        val tappedBeacon = intent.getStringExtra(EXTRA_BEACON_TAG)
+        if (!tappedSosId.isNullOrBlank() || !tappedBeacon.isNullOrBlank()) {
+            ResQNetMeshService.silenceAlert(this, tappedSosId, tappedBeacon)
+        }
         if (intent.getBooleanExtra(EXTRA_OPEN_EMERGENCY_RECEIVE, false)) {
             deepLinkOpenNearbyState.value = true
             (application as? ResQNetApplication)?.container?.meshController?.triggerReceiveAfterNotificationTap()
             intent.removeExtra(EXTRA_OPEN_EMERGENCY_RECEIVE)
         }
-        val sosId = intent.getStringExtra(EXTRA_SOS_ID)
-        if (!sosId.isNullOrBlank()) {
-            deepLinkSosIdState.value = sosId
+        if (!tappedSosId.isNullOrBlank()) {
+            deepLinkSosIdState.value = tappedSosId
             intent.removeExtra(EXTRA_SOS_ID)
         }
     }

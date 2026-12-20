@@ -25,16 +25,27 @@
 
 ## 2. Running Automated Tests
 
-### Cloud Backend Tests
+### Java Spring Boot Backend Tests (`backend-java/`)
+```powershell
+mvn -f backend-java\pom.xml test
+```
+
+### Flutter UI & Localization Tests (`flutter_ui/`)
+```powershell
+cd flutter_ui
+flutter test
+```
+
+### Cloud Backend Tests (Preserved AWS SAM Lambda)
 ```powershell
 cd cloud\src\sos_handler
 npm test
 ```
 
-### Android Unit Tests
+### Android Unit, Crypto, Migration & Integrated Flutter Tests
 ```powershell
 cd android
-.\gradlew.bat testDebugUnitTest
+.\gradlew.bat testDebugUnitTest assembleDebug
 ```
 
 ---

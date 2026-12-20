@@ -8,6 +8,7 @@ import androidx.room.Transaction
 import com.resqnet.app.domain.model.AckStatus
 import com.resqnet.app.domain.model.CloudSyncStatus
 import com.resqnet.app.domain.model.LocalDeliveryStatus
+import com.resqnet.app.domain.model.NotificationLifecycleState
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -181,4 +182,13 @@ interface SosDao {
 
     @Query("DELETE FROM sos_reports WHERE id LIKE 'demo-%'")
     suspend fun deleteSyntheticDemos()
+
+    @Query("UPDATE sos_reports SET notificationState = :state, alertSilenced = :silenced WHERE id = :id")
+    suspend fun updateNotificationState(id: String, state: NotificationLifecycleState, silenced: Boolean)
+
+    @Query("UPDATE sos_reports SET voiceNoteKey = :key WHERE id = :id")
+    suspend fun updateVoiceNoteKey(id: String, key: String)
+
+    @Query("UPDATE sos_reports SET claimedByResponderId = :respId, claimedByResponderName = :respName, responderClaimStatus = :status WHERE id = :id")
+    suspend fun updateResponderClaim(id: String, respId: String, respName: String, status: String)
 }

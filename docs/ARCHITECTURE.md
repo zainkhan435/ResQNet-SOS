@@ -4,10 +4,11 @@
 
 **ResQNet** (*Offline Emergency SOS Communication System*) enables citizens and emergency responders to exchange critical SOS alerts and acknowledgements between nearby Android devices **without mobile networks, internet access, or existing Wi-Fi routers**. Once any device regains internet connectivity, locally stored reports automatically synchronize to an AWS serverless backend for centralized persistence, responder visibility, alerting, and monitoring.
 
-### Core Architectural Principle: Dual-Radio Offline + Cloud Decoupling
-- **BLE Zero-Pairing Alerting Layer:** Device A broadcasts a compact 18-byte non-PII BLE emergency beacon (`0xFE99`); Device B detects it automatically in foreground or background service (`ResQNetMeshService`), rings `RESQNET EMERGENCY ALERT`, and starts Wi-Fi Direct discovery.
-- **Offline Data & Relay Plane (Zero Internet Dependency):** UI → ViewModel → Repository → Room Database v4 + Wi-Fi Direct (`WifiP2pManager`) + NDJSON TCP Sockets (`Port 8888`) supporting Device A → Device B → Device C relay.
-- **Cloud Plane (Eventual Consistency, 7 AWS Services):** Room Pending Queue → `ConnectivityManager` + `WorkManager` → HTTPS API Gateway (optional Cognito Bearer + API Key) → AWS Lambda → DynamoDB + Amazon S3 + Amazon SNS + CloudWatch + Live Ops Dashboard.
+### Core Architectural Principle: Dual-Radio Offline + Hybrid Cloud Decoupling
+- **BLE Zero-Pairing Alerting Layer:** Device A broadcasts a compact 18-byte non-PII BLE emergency beacon (`0xFE99`); Device B detects it automatically in foreground or background service (`ResQNetMeshService`), rings `RESQNET EMERGENCY ALERT`, and suppresses repeats/vibration permanently for that SOS ID once read (`READ`) or acknowledged (`RESPONDER_ACK`/`RESOLVED`).
+- **Offline Data, Media & Encrypted Chat Plane (Zero Internet Dependency):** UI (**Flutter Add-to-App UI** + Platform Channel bridge + **Preserved Compose Screens**) → ViewModel → Repository → Room Database v5 + `PriorityPacketScheduler` (`SOS` P5..P1 > `MISSING_ALERT` > `ACK`/`RESPONDER_CLAIM` > `SAFE_CHECKIN` > `CHAT_DIRECT`/`CHAT_GROUP` > `MEDIA_*`) + Wi-Fi Direct (`WifiP2pManager`) + NDJSON TCP Sockets (`Port 8888`) with resumable 24 KB chunking & SHA-256 verification.
+- **Disaster Mode & Missing Device Monitoring:** Periodic heartbeats track battery %, reachability (`ONLINE` / `OUT_OF_RANGE` / `MISSING_ALERT` after 150s), and last-known GPS (honestly documenting that powered-off phones cannot transmit live GPS).
+- **Cloud Plane (Java 21 Spring Boot + Preserved 7 AWS Services):** `backend-java/` modular Spring Boot 3.4 backend (Auth/Cognito, Users/Emergency Card, SOS, Messaging, Media/S3 presign, Location/Heartbeats, SNS Notification, Sync, Responder claim lock, CloudWatch EMF metrics, Hybrid Gemini/OpenAI AI with offline safety fallback) alongside the live `ap-south-1` AWS SAM serverless deployment (`resqnet-cloud`).
 
 Neither plane blocks the other. An offline SOS is immediately persisted locally and transmitted over Wi-Fi Direct even in Airplane Mode (with Wi-Fi enabled).
 

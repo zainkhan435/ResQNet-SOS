@@ -35,6 +35,55 @@ data class PresignUploadResponse(
     val uploadUrl: String = ""
 )
 
+@Serializable
+data class AiAssistRequestBody(
+    val task: String,
+    val text: String,
+    val targetLanguage: String = "en",
+    val provider: String = "GEMINI"
+)
+
+@Serializable
+data class AiAssistResponse(
+    val ok: Boolean = false,
+    val provider: String = "",
+    val suggestedCategory: String = "OTHER",
+    val output: String = ""
+)
+
+@Serializable
+data class CheckInBody(
+    val id: String,
+    val deviceId: String,
+    val displayName: String,
+    val note: String,
+    val lat: Double? = null,
+    val lng: Double? = null,
+    val ts: Long
+)
+
+@Serializable
+data class HeartbeatBody(
+    val deviceId: String,
+    val displayName: String,
+    val lastLat: Double? = null,
+    val lastLng: Double? = null,
+    val accuracyMeters: Float? = null,
+    val batteryPercent: Int? = null,
+    val disasterModeActive: Boolean = false,
+    val reachabilityStatus: String = "ONLINE",
+    val lastSeenMs: Long
+)
+
+@Serializable
+data class ResponderClaimBody(
+    val sosId: String,
+    val responderDeviceId: String,
+    val responderName: String,
+    val status: String,
+    val note: String? = null
+)
+
 sealed class CloudCallResult {
     data class Success(val status: String, val snsPublished: Boolean = false) : CloudCallResult()
     data class ClientError(val code: Int, val message: String) : CloudCallResult()
@@ -145,6 +194,73 @@ class CloudApiClient(
             }
         } catch (e: Exception) {
             CloudCallResult.TransientFailure(e.message ?: "Network timeout")
+        }
+    }
+
+    suspend fun sendSafeCheckIn(
+        baseUrl: String,
+        apiKey: String,
+        body: CheckInBody
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        postJsonIgnoreBody("$baseUrl/checkin", apiKey, ProtocolCodec.json.encodeToString(CheckInBody.serializer(), body))
+    }
+
+    suspend fun sendHeartbeat(
+        baseUrl: String,
+        apiKey: String,
+        body: HeartbeatBody
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        postJsonIgnoreBody("$baseUrl/heartbeats", apiKey, ProtocolCodec.json.encodeToString(HeartbeatBody.serializer(), body))
+    }
+
+    suspend fun claimSos(
+        baseUrl: String,
+        apiKey: String,
+        body: ResponderClaimBody
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        postJsonIgnoreBody("$baseUrl/responder/claim", apiKey, ProtocolCodec.json.encodeToString(ResponderClaimBody.serializer(), body))
+    }
+
+    suspend fun requestAiAssist(
+        baseUrl: String,
+        apiKey: String,
+        requestBody: AiAssistRequestBody
+    ): Result<AiAssistResponse> = withContext(Dispatchers.IO) {
+        val cleanUrl = baseUrl.trim().trimEnd('/')
+        if (cleanUrl.isBlank()) return@withContext Result.failure(IllegalStateException("Cloud API URL not configured"))
+        runCatching {
+            val payload = ProtocolCodec.json.encodeToString(AiAssistRequestBody.serializer(), requestBody)
+            val req = Request.Builder()
+                .url("$cleanUrl/ai/assist")
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .header("Content-Type", "application/json")
+                .apply { if (apiKey.isNotBlank()) header("x-api-key", apiKey.trim()) }
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw IllegalStateException("AI HTTP ${resp.code}: $raw")
+                ProtocolCodec.json.decodeFromString<AiAssistResponse>(raw)
+            }
+        }
+    }
+
+    private fun postJsonIgnoreBody(fullUrl: String, apiKey: String, jsonPayload: String): Result<Unit> {
+        if (fullUrl.startsWith("/") || fullUrl.trim().isBlank()) {
+            return Result.failure(IllegalStateException("Backend URL not configured"))
+        }
+        return runCatching {
+            val req = Request.Builder()
+                .url(fullUrl)
+                .post(jsonPayload.toRequestBody(JSON_MEDIA_TYPE))
+                .header("Content-Type", "application/json")
+                .apply { if (apiKey.isNotBlank()) header("x-api-key", apiKey.trim()) }
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val err = resp.body?.string().orEmpty()
+                    throw IllegalStateException("HTTP ${resp.code}: $err")
+                }
+            }
         }
     }
 

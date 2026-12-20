@@ -3,9 +3,17 @@ package com.resqnet.app.data.repository
 import android.content.Context
 import android.net.Uri
 import com.resqnet.app.data.local.AppPreferences
+import com.resqnet.app.data.local.ChatMessageEntity
+import com.resqnet.app.data.local.DeviceHeartbeatEntity
+import com.resqnet.app.data.local.EmergencyCardEntity
+import com.resqnet.app.data.local.EmergencyGroupEntity
+import com.resqnet.app.data.local.ExtendedDao
+import com.resqnet.app.data.local.LocationHistoryEntity
+import com.resqnet.app.data.local.MediaTransferEntity
 import com.resqnet.app.data.local.PeerEventEntity
 import com.resqnet.app.data.local.SosDao
 import com.resqnet.app.data.local.SosEntity
+import com.resqnet.app.data.media.MediaCaptureAndTransferManager
 import com.resqnet.app.data.network.MeshTransportState
 import com.resqnet.app.data.network.ResQNetMeshService
 import com.resqnet.app.data.remote.CloudApiClient
@@ -20,6 +28,7 @@ import com.resqnet.app.domain.model.EmergencyCategory
 import com.resqnet.app.domain.model.GeoLocation
 import com.resqnet.app.domain.model.LocalDeliveryStatus
 import com.resqnet.app.domain.model.MessageType
+import com.resqnet.app.domain.model.NotificationLifecycleState
 import com.resqnet.app.domain.model.ProtocolCodec
 import com.resqnet.app.domain.model.ProtocolConstants
 import com.resqnet.app.domain.model.ProtocolMessage
@@ -63,8 +72,14 @@ class ResQNetRepository(
     private val sosDao: SosDao,
     private val preferences: AppPreferences,
     private val cloudApiClient: CloudApiClient,
-    private val enqueueSyncFn: (Context) -> Unit = { CloudSyncWorker.enqueue(it) }
+    private val enqueueSyncFn: (Context) -> Unit = { CloudSyncWorker.enqueue(it) },
+    private val extendedDao: ExtendedDao? = null,
+    val mediaManager: MediaCaptureAndTransferManager = MediaCaptureAndTransferManager(appContext)
 ) {
+    private val extendedCoordinator: ExtendedOfflineCoordinator? = extendedDao?.let {
+        ExtendedOfflineCoordinator(appContext, sosDao, it, mediaManager)
+    }
+
     private val _transportState = MutableStateFlow(MeshTransportState())
     val transportState: StateFlow<MeshTransportState> = _transportState.asStateFlow()
 
@@ -73,6 +88,9 @@ class ResQNetRepository(
 
     private val _incomingSosAlerts = MutableSharedFlow<SosEntity>(extraBufferCapacity = 16)
     val incomingSosAlerts: SharedFlow<SosEntity> = _incomingSosAlerts.asSharedFlow()
+
+    private val _missingDeviceAlerts = MutableSharedFlow<DeviceHeartbeatEntity>(extraBufferCapacity = 16)
+    val missingDeviceAlerts: SharedFlow<DeviceHeartbeatEntity> = _missingDeviceAlerts.asSharedFlow()
 
     private val bleDetectedTags = ConcurrentHashMap.newKeySet<String>()
 
@@ -84,6 +102,24 @@ class ResQNetRepository(
     fun observeById(id: String): Flow<SosEntity?> = sosDao.observeById(id)
     fun observeRecentEvents(limit: Int = 100): Flow<List<PeerEventEntity>> =
         sosDao.observeRecentEvents(limit)
+
+    fun observeConversation(peerDeviceId: String): Flow<List<ChatMessageEntity>>? {
+        val coord = extendedCoordinator ?: return null
+        val dao = extendedDao ?: return null
+        val convId = coord.buildConversationId(preferences.settings.value.deviceId, peerDeviceId)
+        return dao.observeConversation(convId)
+    }
+
+    fun observeGroupMessages(groupId: String): Flow<List<ChatMessageEntity>>? =
+        extendedDao?.observeGroupMessages(groupId)
+
+    fun observeGroups(): Flow<List<EmergencyGroupEntity>>? = extendedDao?.observeGroups()
+    fun observeSafeCheckIns(): Flow<List<ChatMessageEntity>>? = extendedDao?.observeSafeCheckIns()
+    fun observeHeartbeats(): Flow<List<DeviceHeartbeatEntity>>? = extendedDao?.observeHeartbeats()
+    fun observeEmergencyCard(): Flow<EmergencyCardEntity?>? =
+        extendedDao?.observeEmergencyCard(preferences.settings.value.deviceId)
+    fun observeLocationHistory(limit: Int = 50): Flow<List<LocationHistoryEntity>>? =
+        extendedDao?.observeLocationHistory(limit)
 
     fun setTransportBridge(bridge: MeshTransportBridge?) {
         activeBridge = bridge
@@ -189,7 +225,9 @@ class ResQNetRepository(
         injuredCount: Int,
         location: GeoLocation?,
         priorityOverride: Int? = null,
-        localAttachmentUri: String? = null
+        localAttachmentUri: String? = null,
+        voiceNotePath: String? = null,
+        voiceNoteDurationSec: Int = 0
     ): SosEntity {
         val settings = preferences.settings.value
         val safePeople = peopleCount.coerceIn(1, 10_000)
@@ -207,6 +245,10 @@ class ResQNetRepository(
         activeBridge?.markLocalBeaconTag(beaconTag)
         val shouldAdvertiseBeacon = settings.bleDiscoveryEnabled
 
+        val preparedPhotoPath = localAttachmentUri?.let {
+            mediaManager.prepareCompressedPhoto(it).getOrNull()?.absolutePath ?: it
+        }
+
         val initialEntity = SosEntity(
             id = id,
             originDeviceId = settings.deviceId,
@@ -221,14 +263,19 @@ class ResQNetRepository(
             latitude = location?.lat,
             longitude = location?.lng,
             locationAccuracy = location?.acc,
+            locationAltitude = location?.alt,
             isMine = true,
             localStatus = LocalDeliveryStatus.CREATED,
             ackStatus = AckStatus.NONE,
             cloudStatus = CloudSyncStatus.PENDING,
             expiresAtMs = expiresAt,
             relayPathCsv = initialRelayCsv,
-            localAttachmentUri = localAttachmentUri,
-            beaconBroadcasted = shouldAdvertiseBeacon
+            localAttachmentUri = preparedPhotoPath,
+            voiceNoteUri = voiceNotePath,
+            voiceNoteDurationSec = voiceNoteDurationSec,
+            beaconBroadcasted = shouldAdvertiseBeacon,
+            notificationState = NotificationLifecycleState.ACKNOWLEDGED,
+            alertSilenced = true
         )
 
         sosDao.insertIgnore(initialEntity)
@@ -255,6 +302,27 @@ class ResQNetRepository(
 
         val wire = initialEntity.toSosProtocolMessage()
         val sentPeers = activeBridge?.broadcast(wire) ?: 0
+        // Send voice/photo chunks after urgent text SOS so media never delays emergency delivery
+        if (!voiceNotePath.isNullOrBlank()) {
+            val vFile = java.io.File(voiceNotePath)
+            if (vFile.exists()) {
+                val (transfer, frames) = mediaManager.buildMediaTransferFrames(
+                    id, vFile, "VOICE_NOTE", "audio/mp4", voiceNoteDurationSec.coerceAtLeast(1), settings.deviceId, settings.displayName, initialEntity.ttl
+                )
+                extendedDao?.upsertMediaTransfer(transfer)
+                frames.forEach { activeBridge?.broadcast(it) }
+            }
+        }
+        if (!preparedPhotoPath.isNullOrBlank()) {
+            val pFile = java.io.File(preparedPhotoPath)
+            if (pFile.exists()) {
+                val (transfer, frames) = mediaManager.buildMediaTransferFrames(
+                    id, pFile, "PHOTO", "image/jpeg", 0, settings.deviceId, settings.displayName, initialEntity.ttl
+                )
+                extendedDao?.upsertMediaTransfer(transfer)
+                frames.forEach { activeBridge?.broadcast(it) }
+            }
+        }
         if (sentPeers > 0) {
             sosDao.advanceLocalStatus(id, LocalDeliveryStatus.SENDING)
             sosDao.insertEvent(
@@ -301,6 +369,14 @@ class ResQNetRepository(
             ackAtMs = now
         )
         if (!applied) return false
+
+        val notifState = if (ackStatus == AckStatus.RESOLVED) {
+            NotificationLifecycleState.RESOLVED
+        } else {
+            NotificationLifecycleState.RESPONDER_ACK
+        }
+        sosDao.updateNotificationState(sosId, notifState, silenced = true)
+        ResQNetMeshService.silenceAlert(appContext, sosId, BleEmergencyBeaconCodec.deriveBeaconTagHex(sosId))
 
         val ackWire = ProtocolMessage(
             id = ackId,
@@ -587,7 +663,159 @@ class ResQNetRepository(
                 }
             }
 
-            else -> Unit
+            else -> {
+                extendedCoordinator?.handleExtendedInbound(
+                    message = message,
+                    ownDeviceId = settings.deviceId,
+                    ownName = settings.displayName,
+                    fromSocketId = fromSocketId,
+                    autoForward = settings.autoForwardEnabled,
+                    bridge = activeBridge
+                )
+            }
+        }
+    }
+
+    suspend fun markSosReadAndSilence(sosId: String) {
+        sosDao.updateNotificationState(sosId, NotificationLifecycleState.READ, silenced = true)
+        ResQNetMeshService.silenceAlert(appContext, sosId, BleEmergencyBeaconCodec.deriveBeaconTagHex(sosId))
+    }
+
+    suspend fun sendDirectMessage(
+        recipientDeviceId: String,
+        text: String?,
+        voicePath: String? = null,
+        voiceDurationSec: Int = 0,
+        photoUri: String? = null,
+        location: GeoLocation? = null
+    ): ChatMessageEntity? {
+        val coord = extendedCoordinator ?: return null
+        val settings = preferences.settings.value
+        return coord.createDirectTextOrMedia(
+            senderId = settings.deviceId,
+            senderName = settings.displayName,
+            recipientDeviceId = recipientDeviceId,
+            textBody = text,
+            voiceFilePath = voicePath,
+            voiceDurationSec = voiceDurationSec,
+            photoUriOrPath = photoUri,
+            location = location,
+            ttl = settings.defaultTtl,
+            bridge = activeBridge
+        )
+    }
+
+    suspend fun createOrJoinGroup(groupId: String, groupName: String, memberIds: List<String>): EmergencyGroupEntity? {
+        val coord = extendedCoordinator ?: return null
+        return coord.createOrUpdateGroup(groupId, groupName, preferences.settings.value.deviceId, memberIds)
+    }
+
+    suspend fun sendGroupMessage(
+        groupId: String,
+        groupName: String,
+        text: String?,
+        voicePath: String? = null,
+        voiceDurationSec: Int = 0,
+        photoUri: String? = null,
+        location: GeoLocation? = null
+    ): ChatMessageEntity? {
+        val coord = extendedCoordinator ?: return null
+        val settings = preferences.settings.value
+        return coord.sendGroupMessage(
+            senderId = settings.deviceId,
+            senderName = settings.displayName,
+            groupId = groupId,
+            groupName = groupName,
+            textBody = text,
+            voiceFilePath = voicePath,
+            voiceDurationSec = voiceDurationSec,
+            photoUriOrPath = photoUri,
+            location = location,
+            ttl = settings.defaultTtl,
+            bridge = activeBridge
+        )
+    }
+
+    suspend fun sendSafeCheckIn(note: String, location: GeoLocation?): ChatMessageEntity? {
+        val coord = extendedCoordinator ?: return null
+        val settings = preferences.settings.value
+        return coord.sendSafeCheckIn(settings.deviceId, settings.displayName, note, location, activeBridge)
+    }
+
+    suspend fun broadcastHeartbeat(location: GeoLocation?, batteryPct: Int?) {
+        val settings = preferences.settings.value
+        val now = System.currentTimeMillis()
+        if (location != null) {
+            extendedDao?.insertLocationPoint(
+                LocationHistoryEntity(
+                    deviceId = settings.deviceId,
+                    lat = location.lat,
+                    lng = location.lng,
+                    accuracyMeters = location.acc,
+                    altitude = location.alt,
+                    isLastKnown = location.isLastKnown == true,
+                    recordedAtMs = now
+                )
+            )
+        }
+        val hb = ProtocolMessage(
+            id = "hb-${settings.deviceId}-$now",
+            type = MessageType.HEARTBEAT.name,
+            origin = settings.deviceId,
+            name = settings.displayName,
+            ts = now,
+            ttl = 1,
+            loc = location,
+            batteryPct = batteryPct,
+            disasterMode = settings.disasterModeEnabled
+        )
+        activeBridge?.broadcast(hb)
+    }
+
+    suspend fun checkMissingDevices(): List<DeviceHeartbeatEntity> {
+        val coord = extendedCoordinator ?: return emptyList()
+        val settings = preferences.settings.value
+        val alerts = coord.evaluateMissingDevicesAndEmitAlerts(
+            settings.deviceId,
+            settings.displayName,
+            settings.disasterModeEnabled,
+            activeBridge
+        )
+        alerts.forEach { _missingDeviceAlerts.tryEmit(it) }
+        return alerts
+    }
+
+    suspend fun saveEmergencyCard(card: EmergencyCardEntity) {
+        extendedDao?.upsertEmergencyCard(card.copy(deviceId = preferences.settings.value.deviceId, updatedAtMs = System.currentTimeMillis()))
+    }
+
+    suspend fun claimSosAssignment(sosId: String, status: String = "EN_ROUTE", note: String? = null) {
+        val settings = preferences.settings.value
+        sosDao.updateResponderClaim(sosId, settings.deviceId, settings.displayName, status)
+        val wire = ProtocolMessage(
+            id = "claim-${UUID.randomUUID().toString().take(8)}",
+            type = MessageType.RESPONDER_CLAIM.name,
+            origin = settings.deviceId,
+            name = settings.displayName,
+            ttl = settings.defaultTtl,
+            ref = sosId,
+            claimStatus = status,
+            text = note
+        )
+        activeBridge?.broadcast(wire)
+        val url = settings.springBootApiUrl.ifBlank { settings.cloudApiUrl }
+        if (url.isNotBlank()) {
+            cloudApiClient.claimSos(
+                url,
+                settings.cloudApiKey,
+                com.resqnet.app.data.remote.ResponderClaimBody(
+                    sosId = sosId,
+                    responderDeviceId = settings.deviceId,
+                    responderName = settings.displayName,
+                    status = status,
+                    note = note
+                )
+            )
         }
     }
 

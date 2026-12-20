@@ -3,9 +3,12 @@ package com.resqnet.app.util
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
+import android.os.BatteryManager
 import androidx.core.content.ContextCompat
 import com.resqnet.app.domain.model.GeoLocation
 
@@ -40,11 +43,25 @@ object LocationHelper {
             }
         }
         return best?.let {
+            val ageMs = System.currentTimeMillis() - it.time
             GeoLocation(
                 lat = it.latitude,
                 lng = it.longitude,
-                acc = if (it.hasAccuracy()) it.accuracy else null
+                acc = if (it.hasAccuracy()) it.accuracy else null,
+                alt = if (it.hasAltitude()) it.altitude else null,
+                recordedAtMs = it.time,
+                isLastKnown = ageMs > 120_000L
             )
         }
     }
+
+    fun getBatteryPercentage(context: Context): Int? = runCatching {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val pct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        if (pct != null && pct in 0..100) return pct
+        val sticky = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = sticky?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = sticky?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        if (level >= 0 && scale > 0) (level * 100) / scale else null
+    }.getOrNull()
 }

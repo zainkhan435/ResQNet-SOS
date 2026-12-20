@@ -1,7 +1,9 @@
 package com.resqnet.app.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import com.resqnet.app.ResQNetFlutterActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -120,6 +122,7 @@ fun CitizenHomeScreen(
     onOpenCloudSync: () -> Unit,
     onOpenReportDetails: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var homeTab by remember { mutableStateOf("ALL") }
 
     val pendingCloudCount = reports.count {
@@ -196,6 +199,22 @@ fun CitizenHomeScreen(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            color = BrandSoft,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    context.startActivity(Intent(context, ResQNetFlutterActivity::class.java))
+                                }
+                        ) {
+                            Text(
+                                text = "Disaster UI",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = BrandIndigo,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
                         IconButton(
                             onClick = onOpenDiagnostics,
                             modifier = Modifier.size(38.dp)

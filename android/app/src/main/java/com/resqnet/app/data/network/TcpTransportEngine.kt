@@ -309,7 +309,17 @@ class TcpTransportEngine(
                 }
             }
 
-            MessageType.SOS, MessageType.ACK -> {
+            MessageType.SOS,
+            MessageType.ACK,
+            MessageType.CHAT_DIRECT,
+            MessageType.CHAT_GROUP,
+            MessageType.SAFE_CHECKIN,
+            MessageType.HEARTBEAT,
+            MessageType.MISSING_ALERT,
+            MessageType.RESPONDER_CLAIM,
+            MessageType.MEDIA_HEADER,
+            MessageType.MEDIA_CHUNK,
+            MessageType.MEDIA_ACK -> {
                 _inboundPackets.emit(
                     InboundPacket(
                         message = message,
@@ -321,6 +331,21 @@ class TcpTransportEngine(
 
             null -> Unit
         }
+    }
+
+    fun sendBatchPrioritized(
+        messages: List<ProtocolMessage>,
+        excludeSocketId: String? = null,
+        isForward: Boolean = false
+    ): Int {
+        val sorted = messages.sortedBy { PriorityPacketScheduler.rankFor(it) }
+        var sentTotal = 0
+        for (msg in sorted) {
+            if (broadcast(msg, excludeSocketId = excludeSocketId, isForward = isForward) > 0) {
+                sentTotal++
+            }
+        }
+        return sentTotal
     }
 
     fun broadcast(message: ProtocolMessage, excludeSocketId: String? = null, isForward: Boolean = false): Int {
